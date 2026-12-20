@@ -11,6 +11,11 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    # Major version bumps are breaking changes and are handled manually.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
     groups:
       unit-test:
         patterns:
@@ -47,6 +52,10 @@ updates:
     commit-message:
       prefix: "chore(ci)"
     open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "gomod"
     directory: "/"
@@ -56,6 +65,12 @@ updates:
     allow:
       - dependency-name: "github.com/grafana/grafana-plugin-sdk-go"
         dependency-type: "all"
+    ignore:
+      # 0.x minor bumps of the plugin SDK can contain breaking API changes.
+      - dependency-name: "github.com/grafana/grafana-plugin-sdk-go"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
     commit-message:
       prefix: "chore"
       include: "scope"

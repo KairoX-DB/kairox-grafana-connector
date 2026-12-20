@@ -236,6 +236,9 @@ Grafana Cloud organization administrator in the Grafana Cloud UI under **Org set
 - testing guidance, provisioning information and review answers;
 - details of any backend services or external dependencies (here: a reachable KairoX server).
 
+The current `v1.0.0` release facts, checksums, ready-to-paste testing guidance and post-approval
+signing steps are kept in [`docs/CATALOG_SUBMISSION.md`](docs/CATALOG_SUBMISSION.md).
+
 Values for the `v1.0.0` submission:
 
 | Field | Value |
