@@ -1,0 +1,528 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Sample dashboard for the KairoX data source. Seed data with examples/seed-kairox.mjs before opening it.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "kairox-datasource",
+        "uid": "kairox"
+      },
+      "description": "One-minute averages of plant.cpu.usage grouped by host.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull", "mean", "max"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "aggregators": [
+            {
+              "alignStartTime": true,
+              "name": "avg",
+              "samplingUnit": "minutes",
+              "samplingValue": 1
+            }
+          ],
+          "alias": "{{host}} ({{env}})",
+          "datasource": {
+            "type": "kairox-datasource",
+            "uid": "kairox"
+          },
+          "editorMode": "code",
+          "groupBy": ["host"],
+          "metric": "plant.cpu.usage",
+          "order": "asc",
+          "refId": "A",
+          "tags": [
+            {
+              "key": "env",
+              "values": "prod"
+            },
+            {
+              "key": "host",
+              "values": "$host"
+            }
+          ]
+        }
+      ],
+      "title": "CPU usage by host",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "kairox-datasource",
+        "uid": "kairox"
+      },
+      "description": "One-minute averages of plant.memory.used grouped by host, shown in bytes.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull", "mean", "max"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "aggregators": [
+            {
+              "alignStartTime": true,
+              "name": "avg",
+              "samplingUnit": "minutes",
+              "samplingValue": 1
+            }
+          ],
+          "alias": "{{host}}",
+          "datasource": {
+            "type": "kairox-datasource",
+            "uid": "kairox"
+          },
+          "editorMode": "code",
+          "groupBy": ["host"],
+          "metric": "plant.memory.used",
+          "order": "asc",
+          "refId": "A",
+          "tags": [
+            {
+              "key": "env",
+              "values": "prod"
+            },
+            {
+              "key": "host",
+              "values": "$host"
+            }
+          ]
+        }
+      ],
+      "title": "Memory used by host",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "kairox-datasource",
+        "uid": "kairox"
+      },
+      "description": "One-minute average boiler temperature grouped by boiler unit.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 490
+              }
+            ]
+          },
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull", "mean", "max"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "aggregators": [
+            {
+              "alignStartTime": true,
+              "name": "avg",
+              "samplingUnit": "minutes",
+              "samplingValue": 1
+            }
+          ],
+          "alias": "Boiler {{unit}} at {{site}}",
+          "datasource": {
+            "type": "kairox-datasource",
+            "uid": "kairox"
+          },
+          "editorMode": "code",
+          "groupBy": ["unit"],
+          "metric": "plant.boiler.temperature",
+          "order": "asc",
+          "refId": "A",
+          "tags": [
+            {
+              "key": "site",
+              "values": "$site"
+            }
+          ]
+        }
+      ],
+      "title": "Boiler temperature",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "kairox-datasource",
+        "uid": "kairox"
+      },
+      "description": "Boolean series (plant.pump.running) grouped by pump and rendered as state bands.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 70,
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "mappings": [
+            {
+              "options": {
+                "false": {
+                  "color": "red",
+                  "text": "Stopped"
+                },
+                "true": {
+                  "color": "green",
+                  "text": "Running"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "id": 4,
+      "options": {
+        "alignValue": "left",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "mergeValues": true,
+        "rowHeight": 0.9,
+        "showValue": "auto",
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "alias": "Pump {{pump}}",
+          "datasource": {
+            "type": "kairox-datasource",
+            "uid": "kairox"
+          },
+          "editorMode": "code",
+          "groupBy": ["pump"],
+          "metric": "plant.pump.running",
+          "order": "asc",
+          "refId": "A",
+          "tags": [
+            {
+              "key": "site",
+              "values": "$site"
+            }
+          ]
+        }
+      ],
+      "title": "Pump running state",
+      "type": "state-timeline"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["kairox", "sample"],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "selected": false,
+          "text": "web-01",
+          "value": "web-01"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Host",
+        "multi": false,
+        "name": "host",
+        "options": [
+          {
+            "selected": true,
+            "text": "web-01",
+            "value": "web-01"
+          },
+          {
+            "selected": false,
+            "text": "web-02",
+            "value": "web-02"
+          }
+        ],
+        "query": "web-01,web-02",
+        "skipUrlSync": false,
+        "type": "custom"
+      },
+      {
+        "current": {
+          "selected": false,
+          "text": "north",
+          "value": "north"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Site",
+        "multi": false,
+        "name": "site",
+        "options": [
+          {
+            "selected": true,
+            "text": "north",
+            "value": "north"
+          }
+        ],
+        "query": "north",
+        "skipUrlSync": false,
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "KairoX Overview",
+  "uid": "kairox-overview",
+  "version": 1,
+  "weekStart": ""
+}

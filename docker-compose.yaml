@@ -1,0 +1,15 @@
+services:
+  grafana:
+    extends:
+      file: .config/docker-compose-base.yaml
+      service: grafana
+    depends_on:
+      - kairox
+
+  # KairoX with its default in-memory storage for local development.
+  # Data is lost when this container is recreated.
+  kairox:
+    image: ghcr.io/bisudw/kairox:latest
+    container_name: kairox
+    ports:
+      - '8080:8080'

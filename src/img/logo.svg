@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="KairoX">
+  <defs>
+    <linearGradient id="kx-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220" />
+      <stop offset="1" stop-color="#13213A" />
+    </linearGradient>
+    <linearGradient id="kx-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2DD4BF" />
+      <stop offset="1" stop-color="#38BDF8" />
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="44" fill="url(#kx-bg)" />
+  <path d="M60 50v100" stroke="url(#kx-accent)" stroke-width="18" stroke-linecap="round" />
+  <path d="M142 48 86 100l56 52" fill="none" stroke="#E2E8F0" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="142" cy="48" r="10" fill="#38BDF8" />
+  <circle cx="142" cy="152" r="10" fill="#2DD4BF" />
+</svg>

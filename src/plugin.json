@@ -1,0 +1,42 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "datasource",
+  "name": "KairoX",
+  "id": "kairox-datasource",
+  "metrics": true,
+  "alerting": true,
+  "backend": true,
+  "executable": "gpx_kairox",
+  "info": {
+    "description": "Query KairoX time series with metrics, tag filters, aggregators and group by.",
+    "author": {
+      "name": "KairoX"
+    },
+    "keywords": ["datasource", "kairox", "kairosdb", "time series", "metrics"],
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [
+      {
+        "name": "KairoX",
+        "url": "https://github.com/KairoX-DB/KairoX"
+      },
+      {
+        "name": "Documentation",
+        "url": "https://github.com/KairoX-DB/kairox-grafana-connector"
+      },
+      {
+        "name": "License",
+        "url": "https://github.com/KairoX-DB/kairox-grafana-connector/blob/main/LICENSE"
+      }
+    ],
+    "screenshots": [],
+    "version": "%VERSION%",
+    "updated": "%TODAY%"
+  },
+  "dependencies": {
+    "grafanaDependency": ">=11.0.0",
+    "plugins": []
+  }
+}

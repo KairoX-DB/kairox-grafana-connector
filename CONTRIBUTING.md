@@ -1,0 +1,285 @@
+# Contributing
+
+Thanks for your interest in the KairoX data source for Grafana. This guide covers
+local development, tests, building, signing, release and catalog submission.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | Frontend (TypeScript/React): `module.ts`, `datasource.ts`, `types.ts`, `query.ts`, `utils.ts`, `components/ConfigEditor.tsx`, `components/QueryEditor.tsx`, `plugin.json`. |
+| `pkg/` | Go backend: `main.go`, `models/settings.go`, `plugin/client.go`, `plugin/datasource.go`, `plugin/query.go`, `plugin/frames.go`, `plugin/resources.go` and tests. |
+| `provisioning/` | Data source and dashboard provisioning used by the development stack, including the sample dashboard. |
+| `examples/` | Sample data seeding script (`seed-kairox.mjs`). |
+| `.config/` | Build, Jest, ESLint, TypeScript and Docker configuration. |
+| `dist/` | Build output (not committed). |
+| `docker-compose.yaml` | Development stack: Grafana with the plugin and KairoX. |
+
+## Prerequisites
+
+- **Node.js 24.15 or newer** (`.nvmrc` pins `24`) and npm 11 (the `packageManager` field pins npm).
+  `@grafana/sign-plugin` v4 requires Node.js 24.15+.
+- **Go 1.25.5 or newer** (see `go.mod`). Go's `GOTOOLCHAIN` may fetch the required toolchain automatically.
+- Optional: **Docker** and Docker Compose for the development stack.
+- Optional: [Mage](https://magefile.org/) for the `mage` targets (the raw `go build`/`go test` commands below do not need it).
+
+## Frontend
+
+```sh
+npm install
+npm run typecheck
+npm run lint          # eslint --cache .; the deprecated Select warnings are expected because Select is kept for Grafana 11 compatibility
+npm run test:ci
+npm run build         # production bundle into dist/
+```
+
+- `npm run dev` starts webpack in watch mode.
+- `npm test` runs Jest in watch mode.
+- `npm run lint:fix` fixes lint and formatting issues.
+- The frontend bundle uses `@grafana/*` 13.2.4 at build time while `plugin.json` declares
+  `grafanaDependency: ">=11.0.0"`. Keep the frontend on `@grafana/ui` components available in
+  Grafana 11; `Select`/`MultiSelect`/`AsyncSelect` are deliberately used instead of `Combobox`
+  even though Grafana 13 marks them deprecated.
+
+The production build replaces `%VERSION%` (from `package.json`), `%TODAY%` and `%PLUGIN_ID%` in
+`plugin.json` and `README.md`, and copies `README.md`, `CHANGELOG.md`, `LICENSE` and `src/img/logo.svg`
+into `dist/` (see `.config/bundler/copyFiles.ts`). Both `README.md` and `CHANGELOG.md` must exist
+before running `npm run build`.
+
+## Backend
+
+```sh
+go test ./pkg/...
+go vet ./pkg/...
+gofmt -l pkg
+go build ./pkg/...
+```
+
+With Mage installed (optional):
+
+```sh
+mage test             # go test ./...
+mage buildAll         # cross-compiles all supported platforms into dist/
+```
+
+Without Mage, build the platform binaries explicitly after the frontend build. The executable
+name must stay `gpx_kairox` (without the platform suffix) and match `"executable"` in
+`src/plugin.json`:
+
+```sh
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/gpx_kairox_linux_amd64 ./pkg
+CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o dist/gpx_kairox_linux_arm64 ./pkg
+CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -o dist/gpx_kairox_darwin_amd64 ./pkg
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/gpx_kairox_darwin_arm64 ./pkg
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/gpx_kairox_windows_amd64.exe ./pkg
+```
+
+On PowerShell set the environment variable inline instead, for example:
+
+```powershell
+$env:CGO_ENABLED='0'; $env:GOOS='linux'; $env:GOARCH='amd64'
+go build -o dist/gpx_kairox_linux_amd64 ./pkg
+```
+
+The webpack `output.clean.keep` pattern keeps previously built backend binaries in `dist/`, so
+either order (frontend then backend, or backend then frontend) works.
+
+Backend notes:
+
+- `datasource.Manage("kairox-datasource", plugin.NewDatasource, ...)` must keep the plugin ID
+  equal to `src/plugin.json`'s `id`.
+- Invalid data source settings are intentionally not returned from `NewDatasource`. They are stored
+  in `Datasource.configErr` so that **Save & test**, queries and resource calls report the real
+  configuration error. Keep this behavior.
+- Secret values are read only from `DecryptedSecureJSONData` in `pkg/models/settings.go`; never
+  read credentials from `JSONData`.
+- The HTTP client is created with the Grafana plugin SDK's `httpclient` package so Grafana's proxy,
+  timeout and TLS settings behave as expected.
+- KairoX errors (`{"errors":[...]}` or `{"error":"..."}`) are mapped to Grafana statuses in
+  `statusForError` and get hints for 401, 403 and 404 in `friendlyError`.
+- Query building (`pkg/plugin/query.go`) mirrors `src/query.ts`; when you add an aggregator or
+  parameter, update both, both test suites and the aggregator table in `README.md`.
+
+## Development stack (Docker)
+
+The root `docker-compose.yaml` extends `.config/docker-compose-base.yaml` (Grafana) and adds a
+KairoX container (in-memory backend, port `8080`). Grafana runs at <http://localhost:3000>
+(`admin` / `admin`) with:
+
+- `dist/` mounted as the `kairox-datasource` plugin directory;
+- `provisioning/` mounted as `/etc/grafana/provisioning`, which provisions the KairoX data source
+  (`http://kairox:8080`, authentication `none`) and the sample dashboard;
+- development mode enabled and `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource`, so
+  unsigned local builds load without a signature.
+
+```sh
+npm install
+npm run build
+# build the Linux amd64 backend binary (the Grafana container is Linux)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/gpx_kairox_linux_amd64 ./pkg
+docker compose up --build -d
+node examples/seed-kairox.mjs        # pushes 6h of sample data to http://localhost:8080
+docker compose logs -f grafana
+```
+
+Open <http://localhost:3000/d/kairox-overview> for the sample dashboard. To test against a
+different Grafana version set `GRAFANA_VERSION` (for example `GRAFANA_VERSION=11.0.0`). Stop the
+stack with `docker compose down`.
+
+The KairoX container uses its default in-memory storage, so seeded data disappears when the KairoX
+container is recreated. See the [KairoX Docker documentation](https://github.com/KairoX-DB/KairoX)
+for running KairoX with Cassandra.
+
+## Tests
+
+- Go: `go test ./pkg/...` (unit tests for settings, query building, aggregators, response/frame
+  conversion, health check, resource endpoints, authentication, TLS skip verify, timeouts and error
+  mapping; most use `httptest` servers).
+- Frontend: `npm run test:ci` (Jest + Testing Library). Tests cover query helpers and validation,
+  template variable interpolation, metadata resource calls and the configuration editor.
+
+Add tests for new aggregators, query fields, query editor behavior and error paths in both stacks
+when applicable.
+
+## Signing and packaging
+
+Grafana loads signed plugins by default. The first submission to the public plugin catalog may be
+unsigned; after Grafana reviews the plugin and grants its signature level, sign release archives
+with a Grafana Cloud access policy token that has the `plugins:write` scope (see the
+[signing guide](https://grafana.com/developers/plugin-tools/publish-a-plugin/sign-a-plugin#generate-an-access-policy-token)).
+
+```sh
+npm run build
+# build the platform binaries into dist/ as shown above
+# make sure Linux/macOS binaries are executable:
+chmod +x dist/gpx_kairox_linux_amd64 dist/gpx_kairox_linux_arm64 dist/gpx_kairox_darwin_amd64 dist/gpx_kairox_darwin_arm64
+GRAFANA_ACCESS_POLICY_TOKEN=... npm run sign     # writes dist/MANIFEST.txt
+```
+
+`npm run sign` runs `sign-plugin` against `dist/`. It requires `dist/plugin.json` to have a
+concrete version and `README.md`, `CHANGELOG.md` and `LICENSE` to be present in `dist/`.
+
+Package the archive with a single top-level `kairox-datasource/` folder that contains the
+contents of `dist/`, preserving executable permissions for the Linux and macOS binaries:
+
+```sh
+rm -rf artifacts && mkdir -p artifacts/kairox-datasource
+cp -r dist/. artifacts/kairox-datasource/
+(cd artifacts && zip -qr kairox-datasource-1.0.0.zip kairox-datasource)
+(cd artifacts && sha256sum kairox-datasource-1.0.0.zip | cut -d' ' -f1 > kairox-datasource-1.0.0.zip.sha256)
+(cd artifacts && sha1sum kairox-datasource-1.0.0.zip | cut -d' ' -f1 > kairox-datasource-1.0.0.zip.sha1)
+```
+
+The archive must preserve executable permissions for the Linux and macOS binaries; check the
+extracted `zipinfo` output if you package on Windows. The GitHub Actions release job packages on
+Linux, so it preserves the `chmod +x` bits.
+
+Validate the archive before publishing:
+
+```sh
+docker run --pull=always -v "$PWD/artifacts/kairox-datasource-1.0.0.zip:/archive.zip" \
+  grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
+```
+
+## Release process
+
+The GitHub Actions workflows live in `.github/workflows/`:
+
+- `ci.yml` runs typecheck, lint, frontend tests, the frontend build, Go tests, Go vet and the
+  cross-platform backend build on pushes and pull requests. It signs and packages the plugin when
+  the `GRAFANA_ACCESS_POLICY_TOKEN` secret is available.
+- `is-compatible.yml` checks the frontend bundle against the latest Grafana release.
+- `bundle-stats.yml` reports frontend bundle size changes on pull requests.
+- `release.yml` runs for `v*` tags: it verifies that the tag matches `package.json`, runs the
+  checks and tests, builds frontend and backend, and creates the ZIP archive plus `.sha256` and
+  `.sha1` checksum files. It signs with `npm run sign` when the `GRAFANA_ACCESS_POLICY_TOKEN`
+  secret is configured, then publishes or updates a GitHub Release with the archive and checksums.
+
+Release checklist:
+
+1. Update the version in `package.json` (used for `%VERSION%` in `plugin.json`) and add a
+   `CHANGELOG.md` entry. Update `version` in `package.json` only; never hardcode it in
+   `src/plugin.json`.
+2. Run all checks locally: `npm run typecheck`, `npm run lint`, `npm run test:ci`, `npm run build`,
+   `go test ./pkg/...`, `go vet ./pkg/...`.
+3. Commit, then tag and push:
+
+   ```sh
+   git tag -a v1.0.0 -m "v1.0.0"
+   git push origin v1.0.0
+   ```
+
+4. The pushed tag runs the Release workflow and creates a GitHub Release containing
+   `kairox-datasource-1.0.0.zip`, `kairox-datasource-1.0.0.zip.sha256` and
+   `kairox-datasource-1.0.0.zip.sha1`.
+5. **Before approval** the archive is unsigned and is meant for the initial catalog review (or for
+   local smoke tests in Grafana development mode). Smoke-test it in a clean Grafana instance (see
+   the development stack notes above).
+6. **After Grafana approves the plugin and grants its signature level**, add the
+   `GRAFANA_ACCESS_POLICY_TOKEN` repository secret (an access policy token with the `plugins:write`
+   scope) and re-run the Release workflow for the tag. `npm run sign` writes `dist/MANIFEST.txt`;
+   confirm that `MANIFEST.txt` is inside the extracted ZIP and that the release assets were
+   replaced with the signed archive and updated checksums. Update the catalog submission with the
+   signed archive if the submission is still in review.
+
+## Submitting to the Grafana plugin catalog
+
+Grafana Cloud only loads signed plugins that are published in the Grafana plugin catalog; private,
+custom or unsigned plugins cannot be installed on Grafana Cloud. Catalog submission is started by a
+Grafana Cloud organization administrator in the Grafana Cloud UI under **Org settings → My Plugins
+→ Submit New Plugin** (administrator sign-in required). The free public plugin track requires:
+
+- the plugin ZIP archive URL (or upload the ZIP, up to 200 MB);
+- the MD5 or SHA-1 checksum of the ZIP archive, or a URL that points to a file containing the
+  checksum (the `.sha1` release asset works; the form's checksum field does not take SHA-256);
+- the public source repository URL at the exact tag, branch or commit (not the Releases page);
+- testing guidance, provisioning information and review answers;
+- details of any backend services or external dependencies (here: a reachable KairoX server).
+
+Values for the `v1.0.0` submission:
+
+| Field | Value |
+| --- | --- |
+| Plugin name | KairoX |
+| Plugin ID | `kairox-datasource` |
+| Plugin type | Data source (backend, Grafana 11.0+) |
+| Source URL at exact tag | `https://github.com/KairoX-DB/kairox-grafana-connector/tree/v1.0.0` |
+| Source archive URL | `https://github.com/KairoX-DB/kairox-grafana-connector/archive/refs/tags/v1.0.0.zip` |
+| Release ZIP URL | `https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.0.0/kairox-datasource-1.0.0.zip` |
+| SHA-1 checksum file (form field) | `https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.0.0/kairox-datasource-1.0.0.zip.sha1` |
+| SHA-256 checksum file | `https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.0.0/kairox-datasource-1.0.0.zip.sha256` |
+| License | Apache-2.0 |
+| Documentation | `README.md` in this repository |
+
+The actual hash values are inside the published checksum files. Use the SHA-1 value from the
+release asset for the form field; if the release is re-created after signing, use the updated
+values.
+
+Submission and review notes:
+
+- The catalog listing shows the README and plugin metadata from the submitted archive. Keep
+  `README.md` consumer-facing (installation in Grafana, configuration, querying, provisioning,
+  troubleshooting) and keep development, build and release instructions in this file.
+- The first public submission does not need to be signed. Automated validation runs first
+  (metadata, plugin validator checks, compatibility); a manual code review and test follow, and
+  reviewers may ask for a test KairoX instance, credentials or a walkthrough. The testing guidance
+  to provide is: deploy KairoX, create a read-only API key, configure the data source with the URL
+  and key, run **Save & test**, seed data with `examples/seed-kairox.mjs`, and open
+  `provisioning/dashboards/kairox-overview.json` to verify charts, tags, grouping and aggregators.
+- After approval Grafana grants the plugin's signature level. Only then can the archive be signed
+  with `GRAFANA_ACCESS_POLICY_TOKEN` and the signed release submitted/published; until that is done
+  the plugin is not signed and is not installable on Grafana Cloud. Do not claim it is published or
+  signed before then.
+- The public free catalog track is separate from the paid Grafana Marketplace track.
+- Submitting, approving and signing need the Grafana Cloud organization administrator's login and a
+  `plugins:write` access policy token; these cannot be done from CI or from this repository.
+
+## Guidelines
+
+- Keep the backend as the only component that talks to KairoX; credentials must never be sent to
+  the browser. Metadata lookups go through `CallResource` and `getResource()`.
+- Keep `README.md` free of build, development and release instructions.
+- Every new option needs: TypeScript type (`src/types.ts`), editor control
+  (`src/components/QueryEditor.tsx` or `ConfigEditor.tsx`), Go query/settings handling, tests, and
+  README documentation.
+- Use `gofmt` for Go and the repository's ESLint/Prettier configuration for TypeScript.
