@@ -5,6 +5,24 @@ All notable changes to the KairoX data source for Grafana are documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-24
+
+### Added
+
+- **Across series**: run the aggregators on each series on its own, then combine the series per time bucket with average, minimum, maximum, sum or count (KairoX `across_series`). Pick several to get one line for each; the legend and the alias placeholder `{{across_series}}` name the function. Needs a KairoX version newer than 1.0.4. Older servers ignore the option and mix the readings of all series, so the query then fails with a clear message instead of showing wrong numbers.
+- **Skip ends** on the `gaps` aggregator (`trim`): no nulls before the first point or after the last one.
+- A step-by-step guide with screenshots in the README.
+
+### Changed
+
+- The plugin uses the current KairoX logo.
+
+### Fixed
+
+- **Save & test** said "Connected to KairoX KairoX 1.0.4".
+- Query editor: long aggregator rows ran off the right edge, and the "Auto sample" labels spilled out of their boxes.
+- The query editor hint said that Align sampling changes the buckets. KairoX aligns buckets the same way with or without it.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added

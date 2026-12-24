@@ -35,6 +35,8 @@ export interface KairoxAggregator {
   trim?: 'first' | 'last' | 'both';
   filterOp?: FilterOp;
   threshold?: number;
+  /** gaps: leave out empty buckets before the first point and after the last one. */
+  trimEnds?: boolean;
   interpolation?: 'linear' | 'step';
   /** State to time for duration_in_state: a number, true/false, or text. */
   state?: string;
@@ -49,10 +51,18 @@ export interface KairoxTagFilter {
 export const AUTO_SAMPLE_AGGREGATORS = ['avg', 'min', 'max', 'sum', 'count', 'first', 'last'] as const;
 export type AutoSampleAggregator = (typeof AUTO_SAMPLE_AGGREGATORS)[number];
 
+export const ACROSS_AGGREGATORS = ['avg', 'min', 'max', 'sum', 'count'] as const;
+export type AcrossAggregator = (typeof ACROSS_AGGREGATORS)[number];
+
 export interface KairoxQuery extends DataQuery {
   metric: string;
   tags?: KairoxTagFilter[];
   aggregators?: KairoxAggregator[];
+  /**
+   * Run the aggregators on each series, then combine the series of a group per time bucket with
+   * each of these. Empty mixes the readings of all series in a group before aggregating.
+   */
+  acrossSeries?: AcrossAggregator[];
   /** Tag names to group series by. */
   groupBy?: string[];
   alias?: string;

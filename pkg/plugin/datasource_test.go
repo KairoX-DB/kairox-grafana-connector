@@ -359,7 +359,7 @@ func TestCheckHealth(t *testing.T) {
 			case "/api/v1/health/check":
 				w.WriteHeader(http.StatusNoContent)
 			case "/api/v1/version":
-				_, _ = io.WriteString(w, `{"version":"1.2.3"}`)
+				_, _ = io.WriteString(w, `{"version":"KairoX 1.2.3"}`)
 			case "/api/v1/metricnames":
 				_, _ = io.WriteString(w, `{"results":["cpu","mem"]}`)
 			default:

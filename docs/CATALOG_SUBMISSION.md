@@ -1,6 +1,6 @@
 # Grafana plugin catalog submission — KairoX data source 1.0.0
 
-> **Note:** this sheet describes the 1.0.0 release. Version 1.1.0 is prepared in the repository but not yet released: after a 1.1.0 release is built and tagged, update the tag, commit, archive URL and checksums below for 1.1.0 before submitting.
+> **Note:** this sheet describes the 1.0.0 release. Before submitting a newer release, update the tag, commit, archive URL and checksums below to that release.
 
 This file is the ready-to-use submission sheet for the public (free) track of the Grafana
 plugin catalog. It is reference material for a Grafana Cloud organization administrator.

@@ -211,4 +211,26 @@ describe('validateQuery', () => {
     expect(isValidLimit(undefined)).toBe(true);
     expect(isValidLimit(2.5)).toBe(false);
   });
+
+  it('asks for a sampling when across series is on', () => {
+    const errors = (names: string[], extra: Partial<KairoxQuery> = {}) =>
+      validateQuery({
+        refId: 'A',
+        metric: 'm',
+        acrossSeries: ['sum'],
+        aggregators: names.map((name) => newAggregator(name)),
+        ...extra,
+      });
+
+    expect(errors([])).toEqual([expect.stringContaining('Across series needs an aggregator with a sampling')]);
+    expect(errors(['gaps'])).toHaveLength(1);
+    expect(errors(['avg', 'least_squares'])).toHaveLength(1);
+    expect(errors(['scale'])).toHaveLength(1);
+    expect(errors(['avg'])).toEqual([]);
+    expect(errors(['avg', 'gaps'])).toEqual([]);
+    expect(errors(['least_squares', 'max', 'scale'])).toEqual([]);
+    expect(errors(['twa'])).toEqual([]);
+    expect(errors([], { autoSample: true })).toEqual([]);
+    expect(errors([], { acrossSeries: [] })).toEqual([]);
+  });
 });

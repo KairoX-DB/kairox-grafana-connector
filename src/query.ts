@@ -5,14 +5,13 @@ export type AggregatorParam =
   | 'alignStartTime'
   | 'alignSampling'
   | 'alignEndTime'
-  | 'alignSampling'
-  | 'alignEndTime'
   | 'percentile'
   | 'unit'
   | 'factor'
   | 'divisor'
   | 'size'
   | 'trim'
+  | 'trimEnds'
   | 'filterOp'
   | 'threshold'
   | 'interpolation'
@@ -45,7 +44,7 @@ export const AGGREGATORS: AggregatorDef[] = [
   },
   { name: 'filter', label: 'Filter', description: 'Drop points that match a comparison with a threshold.', params: ['filterOp', 'threshold'] },
   { name: 'first', label: 'First', description: 'First value of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
-  { name: 'gaps', label: 'Gaps', description: 'Add a null point at the start of every empty bucket.', params: ['sampling'] },
+  { name: 'gaps', label: 'Gaps', description: 'Add a null point at the start of every empty bucket.', params: ['sampling', 'trimEnds'] },
   { name: 'interpolate', label: 'Interpolate (KairoX)', description: 'Value at each bucket start, interpolated between the surrounding points.', params: ['sampling', 'interpolation'] },
   { name: 'last', label: 'Last', description: 'Last value of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
   { name: 'least_squares', label: 'Least squares', description: 'Two points on the line that best fits each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
@@ -222,11 +221,27 @@ export function validateQuery(query: KairoxQuery): string[] {
     }
   });
 
+  if (query.acrossSeries?.length && !query.autoSample && !hasSharedBuckets(query.aggregators ?? [])) {
+    errors.push(ACROSS_NEEDS_SAMPLING);
+  }
+
   if (query.limit !== undefined && query.limit !== null && (!Number.isInteger(query.limit) || query.limit < 0)) {
     errors.push('Limit must be a whole number of 0 or more.');
   }
 
   return errors;
+}
+
+const ACROSS_NEEDS_SAMPLING =
+  'Across series needs an aggregator with a sampling, such as Average, so that all series share time buckets (Gaps and Least squares do not count).';
+
+/**
+ * True when the aggregators give every series the same timestamps, which
+ * across series needs. Mirrors hasSharedBuckets in pkg/plugin/query.go.
+ */
+export function hasSharedBuckets(aggregators: KairoxAggregator[]): boolean {
+  const last = aggregators.filter((aggregator) => aggregator.name !== 'gaps' && hasSamplingWindow(aggregator)).pop();
+  return last !== undefined && last.name !== 'least_squares';
 }
 
 /** True when the limit is unset or a whole number >= 0. */

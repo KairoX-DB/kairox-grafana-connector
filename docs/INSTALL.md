@@ -50,24 +50,24 @@ Every release is published on the [GitHub releases page](https://github.com/Kair
 Two kinds of link are useful:
 
 - **A fixed version** (recommended for servers, so upgrades are deliberate):
-  `https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip`
+  `https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip`
 - **Always the newest release** (from 1.1.0):
   `https://github.com/KairoX-DB/kairox-grafana-connector/releases/latest/download/kairox-datasource.zip`
 
-The examples below use version `1.1.0`. Replace it with the version you want.
+The examples below use version `1.2.0`. Replace it with the version you want.
 
 To check a download, compare its SHA-256 with the `.sha256` file of the release:
 
 ```sh
 # Linux / macOS
-sha256sum kairox-datasource-1.1.0.zip     # macOS: shasum -a 256 kairox-datasource-1.1.0.zip
-cat kairox-datasource-1.1.0.zip.sha256
+sha256sum kairox-datasource-1.2.0.zip     # macOS: shasum -a 256 kairox-datasource-1.2.0.zip
+cat kairox-datasource-1.2.0.zip.sha256
 ```
 
 ```powershell
 # Windows PowerShell
-(Get-FileHash .\kairox-datasource-1.1.0.zip -Algorithm SHA256).Hash.ToLower()
-Get-Content .\kairox-datasource-1.1.0.zip.sha256
+(Get-FileHash .\kairox-datasource-1.2.0.zip -Algorithm SHA256).Hash.ToLower()
+Get-Content .\kairox-datasource-1.2.0.zip.sha256
 ```
 
 The two values must be identical.
@@ -84,7 +84,7 @@ The Grafana CLI downloads the ZIP and puts it in Grafana's plugins folder.
 
 ```sh
 sudo grafana cli \
-  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip \
+  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip \
   plugins install kairox-datasource
 ```
 
@@ -93,7 +93,7 @@ On older installs the command is `grafana-cli` instead of `grafana cli`.
 **Windows** (PowerShell as Administrator, in the Grafana `bin` folder, for example `C:\Program Files\GrafanaLabs\grafana\bin`):
 
 ```powershell
-.\grafana.exe cli --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip plugins install kairox-datasource
+.\grafana.exe cli --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip plugins install kairox-datasource
 ```
 
 If your Grafana version has no `grafana.exe cli`, use `.\grafana-cli.exe` with the same arguments.
@@ -102,7 +102,7 @@ If your Grafana version has no `grafana.exe cli`, use `.\grafana-cli.exe` with t
 
 ```sh
 grafana cli --homepath "$(brew --prefix grafana)/share/grafana" \
-  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip \
+  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip \
   plugins install kairox-datasource
 ```
 
@@ -114,7 +114,7 @@ Then [allow the unsigned plugin](#allow-the-unsigned-plugin) and [restart Grafan
 
 Use this when the Grafana server has no internet access, or when you prefer to copy files yourself.
 
-1. Download `kairox-datasource-1.1.0.zip` on any computer and [check its checksum](#download).
+1. Download `kairox-datasource-1.2.0.zip` on any computer and [check its checksum](#download).
 2. Copy it to the Grafana server.
 3. Extract it into Grafana's plugins folder, so that the folder contains `kairox-datasource/plugin.json`:
 
@@ -130,14 +130,14 @@ Use this when the Grafana server has no internet access, or when you prefer to c
    Linux:
 
    ```sh
-   sudo unzip -o kairox-datasource-1.1.0.zip -d /var/lib/grafana/plugins/
+   sudo unzip -o kairox-datasource-1.2.0.zip -d /var/lib/grafana/plugins/
    sudo chown -R grafana:grafana /var/lib/grafana/plugins/kairox-datasource
    ```
 
    Windows PowerShell (as Administrator):
 
    ```powershell
-   Expand-Archive .\kairox-datasource-1.1.0.zip -DestinationPath "C:\Program Files\GrafanaLabs\grafana\data\plugins" -Force
+   Expand-Archive .\kairox-datasource-1.2.0.zip -DestinationPath "C:\Program Files\GrafanaLabs\grafana\data\plugins" -Force
    ```
 
    You should end up with `.../plugins/kairox-datasource/plugin.json`, not `.../plugins/kairox-datasource/kairox-datasource/plugin.json`.
@@ -158,7 +158,7 @@ The official Grafana image can install the plugin when the container starts.
 
 ```sh
 docker run -d --name grafana -p 3000:3000 \
-  -e "GF_PLUGINS_PREINSTALL_SYNC=kairox-datasource@1.1.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip" \
+  -e "GF_PLUGINS_PREINSTALL_SYNC=kairox-datasource@1.2.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip" \
   -e "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource" \
   -v grafana-data:/var/lib/grafana \
   grafana/grafana:latest
@@ -170,7 +170,7 @@ The format is `<plugin id>@<version>@<URL of the ZIP>`. If your image does not k
 
 ```sh
 docker run -d --name grafana -p 3000:3000 \
-  -e "GF_INSTALL_PLUGINS=https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip;kairox-datasource" \
+  -e "GF_INSTALL_PLUGINS=https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip;kairox-datasource" \
   -e "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource" \
   -v grafana-data:/var/lib/grafana \
   grafana/grafana:11.4.0
@@ -179,7 +179,7 @@ docker run -d --name grafana -p 3000:3000 \
 **Offline Docker:** extract the ZIP on the host and mount the folder instead of downloading at start:
 
 ```sh
-unzip kairox-datasource-1.1.0.zip -d ./grafana-plugins/
+unzip kairox-datasource-1.2.0.zip -d ./grafana-plugins/
 docker run -d --name grafana -p 3000:3000 \
   -v "$PWD/grafana-plugins/kairox-datasource:/var/lib/grafana/plugins/kairox-datasource:ro" \
   -e "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource" \
@@ -197,7 +197,7 @@ services:
     ports:
       - '3000:3000'
     environment:
-      GF_PLUGINS_PREINSTALL_SYNC: kairox-datasource@1.1.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip
+      GF_PLUGINS_PREINSTALL_SYNC: kairox-datasource@1.2.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip
       GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: kairox-datasource
       KAIROX_API_KEY: ${KAIROX_API_KEY}
     volumes:
@@ -218,7 +218,7 @@ In the `values.yaml` of the [Grafana Helm chart](https://github.com/grafana/helm
 
 ```yaml
 plugins:
-  - https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip;kairox-datasource
+  - https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip;kairox-datasource
 
 grafana.ini:
   plugins:

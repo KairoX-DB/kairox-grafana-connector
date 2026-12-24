@@ -33,7 +33,9 @@ import {
   validateQuery,
 } from '../query';
 import {
+  ACROSS_AGGREGATORS,
   AUTO_SAMPLE_AGGREGATORS,
+  AcrossAggregator,
   AutoSampleAggregator,
   FilterOp,
   KairoxAggregator,
@@ -45,6 +47,9 @@ import {
 import { extractErrorMessage } from '../utils';
 
 type Props = QueryEditorProps<DataSource, KairoxQuery, KairoxDataSourceOptions>;
+
+/** Width of the labels in the first column. */
+const LABEL_WIDTH = 16;
 
 const AGGREGATOR_OPTIONS: Array<SelectableValue<string>> = AGGREGATORS.map((aggregator) => ({
   label: aggregator.label,
@@ -74,12 +79,29 @@ const AUTO_SAMPLE_OPTIONS: Array<SelectableValue<AutoSampleAggregator>> = AUTO_S
   value: name,
 }));
 
+const ACROSS_LABELS: Record<AcrossAggregator, string> = {
+  avg: 'Average',
+  min: 'Minimum',
+  max: 'Maximum',
+  sum: 'Sum',
+  count: 'Count',
+};
+
+const ACROSS_OPTIONS: Array<SelectableValue<AcrossAggregator>> = ACROSS_AGGREGATORS.map((name) => ({
+  label: ACROSS_LABELS[name],
+  value: name,
+}));
+
 /** Wait this long after the metric changes before loading its tags. */
 const SCOPED_TAGS_DEBOUNCE_MS = 300;
 
 const getStyles = (theme: GrafanaTheme2) => ({
   container: css({
     maxWidth: '1040px',
+  }),
+  // Lets the rows inside wrap instead of growing past the editor.
+  shrinkableField: css({
+    '& > div:last-child': { flex: '1 1 0', minWidth: 0 },
   }),
   errorList: css({
     margin: 0,
@@ -477,6 +499,17 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
           </InlineField>
         );
 
+      case 'trimEnds':
+        return (
+          <Checkbox
+            key={param}
+            label="Skip ends"
+            description="No nulls before the first point or after the last one"
+            value={Boolean(aggregator.trimEnds)}
+            onChange={(event) => updateAggregator(index, { trimEnds: event.currentTarget.checked })}
+          />
+        );
+
       case 'filterOp':
         return (
           <InlineField
@@ -594,7 +627,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
         <InlineFieldRow>
           <InlineField
             label="Metric"
-            labelWidth={14}
+            labelWidth={LABEL_WIDTH}
             htmlFor={fieldId('metric')}
             grow
             tooltip="KairoX metric name. Type to search; custom names and template variables are allowed."
@@ -616,7 +649,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
 
           <InlineField
             label="Group by"
-            labelWidth={12}
+            labelWidth={LABEL_WIDTH}
             htmlFor={fieldId('group-by')}
             grow
             tooltip="Split the result into one series per value of these tags."
@@ -641,8 +674,9 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
         </InlineFieldRow>
 
         <InlineField
+          className={styles.shrinkableField}
           label="Tags"
-          labelWidth={14}
+          labelWidth={LABEL_WIDTH}
           grow
           tooltip="Only series whose tag matches every filter are queried. Separate multiple values with commas."
         >
@@ -687,8 +721,9 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
         </InlineField>
 
         <InlineField
+          className={styles.shrinkableField}
           label="Aggregators"
-          labelWidth={14}
+          labelWidth={LABEL_WIDTH}
           grow
           tooltip="Aggregators run in order from top to bottom on the KairoX server."
         >
@@ -734,13 +769,33 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
           </Stack>
         </InlineField>
 
+        <InlineField
+          label="Across series"
+          labelWidth={LABEL_WIDTH}
+          htmlFor={fieldId('across-series')}
+          tooltip="Run the aggregators on each series on its own, then combine the series of a group per time bucket. For example, Average then Sum adds up the average of every tank. Pick several to get one line for each. Leave empty to mix the readings of all series before aggregating. Needs a KairoX version newer than 1.0.4."
+        >
+          <MultiSelect<AcrossAggregator>
+            inputId={fieldId('across-series')}
+            aria-label="Across series"
+            options={ACROSS_OPTIONS}
+            value={query.acrossSeries ?? []}
+            isClearable
+            width={50}
+            placeholder="Off: readings of all series are mixed"
+            onChange={(items) =>
+              updateQuery({ acrossSeries: items.flatMap((item) => (item.value ? [item.value] : [])) }, true)
+            }
+          />
+        </InlineField>
+
         <InlineFieldRow>
           <InlineField
             label="Alias"
-            labelWidth={14}
+            labelWidth={LABEL_WIDTH}
             htmlFor={fieldId('alias')}
             grow
-            tooltip="Legend name. Use {{tag}} for a label value and {{metric}} for the metric name. Template variables like $host also work."
+            tooltip="Legend name. Use {{tag}} for a label value, {{metric}} for the metric name and {{across_series}} for the Across series function. Template variables like $host also work."
           >
             <Input
               id={fieldId('alias')}
@@ -785,7 +840,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
         <InlineFieldRow>
           <InlineField
             label="Time zone"
-            labelWidth={14}
+            labelWidth={LABEL_WIDTH}
             htmlFor={fieldId('time-zone')}
             tooltip="IANA time zone used for day/week/month alignment, for example Asia/Kolkata. Leave empty to use the dashboard time zone."
           >
@@ -802,7 +857,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
 
           <InlineField
             label="Auto sample"
-            labelWidth={14}
+            labelWidth={LABEL_WIDTH}
             htmlFor={fieldId('auto-sample')}
             tooltip="Add a sampling aggregator sized from the panel interval and max data points. Only applies when the query has no sampling aggregator. Off by default (raw points)."
           >
@@ -816,8 +871,8 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
           {query.autoSample && (
             <InlineField
               label="Auto sample function"
-              labelWidth={20}
-                            tooltip="Aggregator applied to each automatic sampling window."
+              labelWidth={24}
+              tooltip="Aggregator applied to each automatic sampling window."
             >
               <RadioButtonGroup<AutoSampleAggregator>
                 size="sm"
@@ -836,7 +891,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: 
 
         <div className={styles.hint}>
           Template variables such as <code>$host</code> work in the metric, tag names, tag values, group by and alias.
-          Aggregator parameters and the limit accept numbers only. Align start and Align end are mutually exclusive; Align sampling snaps buckets to whole units of the sampling window.
+          Aggregator parameters and the limit accept numbers only. Align start and Align end are mutually exclusive. KairoX always aligns buckets to the start of the day, week, month or year, so Align sampling does not change the result.
         </div>
       </div>
     </Stack>

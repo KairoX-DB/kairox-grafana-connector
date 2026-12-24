@@ -89,6 +89,12 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 		return backend.ErrDataResponse(statusForError(err), friendlyError(err))
 	}
 
+	if kairoxQuery.Metrics[0].Across != nil {
+		if err := checkAcross(result); err != nil {
+			return backend.ErrDataResponse(backend.StatusBadRequest, err.Error())
+		}
+	}
+
 	frames, err := framesFromResponse(result, qm.Metric, qm.Alias)
 	if err != nil {
 		return backend.ErrDataResponse(backend.StatusBadGateway, err.Error())
@@ -146,7 +152,8 @@ func (d *Datasource) CheckHealth(ctx context.Context, _ *backend.CheckHealthRequ
 		}, nil
 	}
 
-	version = strings.TrimSpace(version)
+	// KairoX answers "KairoX 1.0.4"; the message already names the product.
+	version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(version), "KairoX"))
 	message := fmt.Sprintf("Connected to KairoX. %d metrics are accessible with these credentials.", len(metrics))
 	if version != "" {
 		message = fmt.Sprintf("Connected to KairoX %s. %d metrics are accessible with these credentials.", version, len(metrics))

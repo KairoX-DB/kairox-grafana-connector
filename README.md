@@ -6,6 +6,7 @@ Use [KairoX](https://github.com/KairoX-DB/KairoX) time series in Grafana dashboa
 
 - Query KairoX metrics over a time range, with tag filters, group by, order and limit.
 - Chain KairoX aggregators (average, percentile, rate, moving average, filters, and more) in the order you add them.
+- Combine series per time bucket with **Across series**, for example the total of every tank's hourly average.
 - Search metric and tag names from the query editor while still allowing custom values and template variables.
 - Per-series legends from KairoX tags, or custom aliases with `{{tag}}` placeholders.
 - Numeric, boolean and text series, multiple grouped series per query, and `null` gaps.
@@ -21,6 +22,68 @@ Use [KairoX](https://github.com/KairoX-DB/KairoX) time series in Grafana dashboa
 - A reachable KairoX server with the REST API enabled (default port `8080`).
 - Read access to the metrics you want to query. Either leave KairoX in a mode that does not require credentials, or create a KairoX API key (or user) with read access.
 
+## Tutorial: your first KairoX chart
+
+You need a running KairoX server and a Grafana you manage yourself (11.0 or later). It takes about five minutes.
+
+### 1. Install the plugin
+
+With Docker (Grafana 11.5 or later):
+
+```sh
+docker run -d -p 3000:3000 --name grafana \
+  -e "GF_PLUGINS_PREINSTALL_SYNC=kairox-datasource@1.2.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip" \
+  -e "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource" \
+  grafana/grafana:latest
+```
+
+For Linux packages, Windows, Kubernetes and offline installs see the [installation guide](https://github.com/KairoX-DB/kairox-grafana-connector/blob/main/docs/INSTALL.md).
+
+Sign in to Grafana and open **Administration → Plugins and data → Plugins**. KairoX is listed as installed:
+
+![The KairoX plugin page in Grafana](https://raw.githubusercontent.com/KairoX-DB/kairox-grafana-connector/main/docs/img/plugin-page.png)
+
+### 2. Add the data source
+
+Open **Connections → Data sources → Add new data source**, search for **KairoX** and choose it.
+
+![Searching for KairoX in the list of data sources](https://raw.githubusercontent.com/KairoX-DB/kairox-grafana-connector/main/docs/img/add-data-source.png)
+
+### 3. Connect to KairoX
+
+1. **URL**: the KairoX server as the Grafana server sees it, for example `http://172.16.0.8:8080`. If Grafana runs in Docker, `localhost` is the container itself, so use the host's address.
+2. **Authentication**: **None** when KairoX needs no login for reading, otherwise **API key** with a [read-only key](#creating-a-kairox-api-key).
+3. **Default time zone** (optional): for example `Asia/Kolkata`, used by alert rules.
+4. Choose **Save & test**. The green message shows the KairoX version and how many metrics Grafana can read.
+
+![Save & test reports a working connection](https://raw.githubusercontent.com/KairoX-DB/kairox-grafana-connector/main/docs/img/save-and-test.png)
+
+### 4. Query a metric
+
+Open **Explore**, choose the KairoX data source and fill in the query. This one shows the hourly average of PM2.5 for two cities:
+
+- **Metric**: `aqms.pm2_5`
+- **Group by**: `city`, for one line per city
+- **Tags**: `city` is `New Delhi` or `Mumbai`
+- **Aggregators**: **Average** with a sampling of 1 hour
+- **Alias**: `{{city}}`, for short legend names
+
+![A KairoX query in Explore with its chart](https://raw.githubusercontent.com/KairoX-DB/kairox-grafana-connector/main/docs/img/explore-query.png)
+
+### 5. Combine series (KairoX newer than 1.0.4)
+
+Without a group by, the readings of all series are mixed before the aggregators run. **Across series** first aggregates each series on its own, then combines them per time bucket. Here three tanks are averaged per hour, then shown as their total, highest and lowest:
+
+![Across series with sum, maximum and minimum](https://raw.githubusercontent.com/KairoX-DB/kairox-grafana-connector/main/docs/img/across-series.png)
+
+### 6. Build a dashboard
+
+Choose **Dashboards → New → New dashboard**, add a panel, pick the KairoX data source and use the same query. Time series, stat, gauge, bar and heatmap panels all work with KairoX data.
+
+![An air quality dashboard on simulated data, built with the KairoX data source](https://raw.githubusercontent.com/KairoX-DB/kairox-grafana-connector/main/docs/img/dashboard.png)
+
+If something does not work, see [Troubleshooting](#troubleshooting).
+
 ## Installation
 
 **Full guide: [docs/INSTALL.md](docs/INSTALL.md)**: Linux, Windows, macOS, Docker, Docker Compose, Kubernetes (Helm), offline installs, upgrades and troubleshooting.
@@ -29,7 +92,7 @@ Quick install on a self-managed Grafana (Linux):
 
 ```sh
 sudo grafana cli \
-  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip \
+  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip \
   plugins install kairox-datasource
 ```
 
@@ -44,7 +107,7 @@ Docker (Grafana 11.5 or later):
 
 ```sh
 docker run -d -p 3000:3000 --name grafana \
-  -e "GF_PLUGINS_PREINSTALL_SYNC=kairox-datasource@1.1.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip" \
+  -e "GF_PLUGINS_PREINSTALL_SYNC=kairox-datasource@1.2.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.2.0/kairox-datasource-1.2.0.zip" \
   -e "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource" \
   grafana/grafana:latest
 ```
@@ -74,7 +137,7 @@ After installation, open **Connections → Data sources → Add new data source 
 Choose **Save & test**. A successful test looks like:
 
 ```text
-Connected to KairoX 0.1.0. 12 metrics are accessible with these credentials.
+Connected to KairoX 1.0.4. 12 metrics are accessible with these credentials.
 ```
 
 The health check calls `GET /api/v1/health/check`, reads the server version from `GET /api/v1/version`, and lists metrics with `GET /api/v1/metricnames`. It succeeds only when all three work with the configured URL and credentials.
@@ -103,7 +166,8 @@ Basic auth also works with an API key: enter any user name and use the API key a
 | **Group by** | Tag names. KairoX returns one series per combination of values of these tags; each series becomes its own Grafana series (and legend entry). |
 | **Tags** | Tag filters. Each row is a tag name and one or more accepted values. Separate multiple values with commas; choose several values to accept any of them. A series must match every filter row. |
 | **Aggregators** | Aggregators applied by KairoX in the order listed, top to bottom. See [Aggregators](#aggregators). |
-| **Alias** | Legend name for each series. Supports `{{tag}}` placeholders and `{{metric}}`. |
+| **Across series** | Off by default. Runs the aggregators on each series on its own, then combines the series of a group per time bucket. See [Across series](#across-series). |
+| **Alias** | Legend name for each series. Supports `{{tag}}` placeholders, `{{metric}}` and `{{across_series}}`. |
 | **Order** | `Default (ascending)`, `Ascending` or `Descending`. Grafana always receives points sorted by ascending time. |
 | **Limit** | Maximum number of points returned per series: a whole number of `0` or more. Leave empty for no limit. |
 | **Time zone** | Optional IANA time zone used for calendar-based bucketing (days, weeks, months, years). Empty uses the dashboard time zone (the browser zone when the dashboard uses the browser's time), or the data source's **Default time zone** for alerting. |
@@ -115,7 +179,7 @@ Queries without a metric are not sent to KairoX. Incomplete tag rows are reporte
 
 ### Aggregators
 
-All sampling values are whole numbers of at least `1`. Unless stated otherwise, the sampling unit defaults to minutes. The range aggregators also offer three alignment options, each sent only when enabled: **Align start** (`align_start_time`) stamps each point with its bucket start, **Align end** (`align_end_time`) with its bucket end, and **Align sampling** (`align_sampling`) snaps buckets to whole units of the sampling window. Align start and Align end are mutually exclusive. KairoX currently parses `align_sampling` but it has no effect yet: results are the same with or without it.
+All sampling values are whole numbers of at least `1`. Unless stated otherwise, the sampling unit defaults to minutes. The range aggregators also offer three alignment options, each sent only when enabled: **Align start** (`align_start_time`) stamps each point with its bucket start, **Align end** (`align_end_time`) with its bucket end, and **Align sampling** (`align_sampling`) is accepted for KairosDB compatibility. Align start and Align end are mutually exclusive. KairoX always aligns buckets to the start of the day, week, month or year, so results are the same with or without **Align sampling**.
 
 | Aggregator | Parameters | Description |
 | --- | --- | --- |
@@ -129,7 +193,7 @@ All sampling values are whole numbers of at least `1`. Unless stated otherwise, 
 | `min` | Sampling, Align start/end/sampling | Smallest value of each time bucket. |
 | `sum` | Sampling, Align start/end/sampling | Sum of each time bucket. |
 | `percentile` | Sampling, Align start/end/sampling, Percentile | Value at a percentile of each time bucket. Percentile must be greater than `0` and at most `1` (for example `0.95`). |
-| `gaps` | Sampling | Adds a `null` point at the start of every empty bucket. |
+| `gaps` | Sampling, Skip ends | Adds a `null` point at the start of every empty bucket. **Skip ends** leaves out empty buckets before the first point and after the last one. |
 | `diff` | None | Difference from the previous point. |
 | `scale` | Factor | Multiplies each value by the factor. |
 | `div` | Divisor | Divides each value by the divisor. The divisor must not be zero. |
@@ -145,6 +209,20 @@ All sampling values are whole numbers of at least `1`. Unless stated otherwise, 
 
 Sampling and result units are `milliseconds`, `seconds`, `minutes`, `hours`, `days`, `weeks`, `months` and `years`. The `save_as` and `score` KairoX aggregators are not exposed, because the first writes data and the second requires a list of thresholds.
 
+### Across series
+
+By default the readings of all series in a group are mixed, and the aggregators run on the mix. The hourly `sum` of three tanks then adds up every reading of the hour. With **Across series**, a query takes two steps:
+
+1. The aggregators run on each series on its own.
+2. For each time bucket, the values of the series are combined with **Average**, **Minimum**, **Maximum**, **Sum** or **Count**. Pick several to get one line for each, inside each group.
+
+For three tanks that average 20, 30 and 50 in an hour, **Average** then **Sum** gives 100.
+
+- At least one aggregator needs a sampling, so that the series share time buckets. `gaps` and `least_squares` do not count; **Auto sample** does.
+- A series without a value in a bucket is left out of that bucket, not counted as 0.
+- The function appears as the label `across_series`, and as `{{across_series}}` in an alias.
+- It needs a KairoX version newer than 1.0.4. Older servers ignore the option and mix the readings, so the data source shows an error instead of wrong numbers.
+
 ### Legends, aliases and labels
 
 Without an alias, a series is labelled the Prometheus way from its labels, sorted by label name:
@@ -157,7 +235,8 @@ Labels come from:
 
 1. the tag values of the series, when the series has a single value for that tag;
 2. tag values chosen by **Group by**;
-3. the `group_number` or `bin_number` reported by KairoX for non-tag groupers, when present.
+3. the `group_number` or `bin_number` reported by KairoX for non-tag groupers, when present;
+4. the function chosen in **Across series**, as `across_series`.
 
 With an alias, `{{tag}}` is replaced by the value of the label with that name, and `{{metric}}` (or `{{__metric__}}`) by the metric name. For example, the alias `CPU {{host}}` becomes `CPU web-01`. Placeholders that do not match a label are left unchanged so you can see the typo in the legend.
 
@@ -235,7 +314,7 @@ If KairoX answers while its storage is unavailable, it returns partial points fr
 - **Groupers:** the query editor filters and groups by tags. KairoX can also group by time, value ranges and bins; when a result or another dashboard client uses those groupers, the plugin still displays them using KairoX's `group_number`/`bin_number` labels.
 - **Aggregators:** `save_as` and `score` are not available in the editor.
 - **Variables:** the data source does not implement a Grafana variable query editor (see [Template variables](#template-variables)).
-- **`align_sampling`:** accepted and sent, but KairoX does not act on it yet (see [Aggregators](#aggregators)).
+- **`align_sampling`:** accepted and sent, but it does not change KairoX results (see [Aggregators](#aggregators)).
 
 ## License
 
