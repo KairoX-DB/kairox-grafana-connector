@@ -260,4 +260,22 @@ describe('QueryEditor', () => {
     expect(screen.queryByText('east')).not.toBeInTheDocument();
     expect(screen.queryByText('web-01')).not.toBeInTheDocument();
   });
+
+  it('picks across series functions', () => {
+    const { onChange, onRunQuery } = setup({ metric: 'cpu', aggregators: [newAggregator('avg')], acrossSeries: ['min'] });
+
+    expect(screen.getByText('Minimum')).toBeInTheDocument();
+    fireEvent.focus(screen.getByLabelText('Across series'));
+    fireEvent.keyDown(screen.getByLabelText('Across series'), { key: 'ArrowDown' });
+    fireEvent.click(screen.getByText('Sum'));
+    expect(lastChange(onChange).acrossSeries).toEqual(['min', 'sum']);
+    expect(onRunQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('sets skip ends on gaps', () => {
+    const { onChange } = setup({ metric: 'cpu', aggregators: [newAggregator('gaps')] });
+
+    fireEvent.click(screen.getByLabelText(/Skip ends/));
+    expect(lastChange(onChange).aggregators?.[0].trimEnds).toBe(true);
+  });
 });

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -32,6 +33,34 @@ type kairoxResult struct {
 	GroupBy []kairoxGroupByEntry       `json:"group_by"`
 	Tags    map[string]json.RawMessage `json:"tags"`
 	Values  [][]json.RawMessage        `json:"values"`
+
+	// Across is set on results combined by the across_series step.
+	Across *kairoxAcrossAnswer `json:"across_series"`
+}
+
+type kairoxAcrossAnswer struct {
+	Aggregator string `json:"aggregator"`
+}
+
+// acrossLabel names the across_series aggregator of a combined series. One
+// group gives a series per aggregator, and only this label tells them apart.
+const acrossLabel = "across_series"
+
+var errAcrossUnsupported = errors.New("this KairoX server does not support Across series and mixed the readings of all " +
+	"series instead, so the result is not shown: upgrade KairoX (1.0.4 and older do not have it), or clear Across series in the query")
+
+// checkAcross fails when across_series was asked for but not applied. Older
+// KairoX servers ignore the unknown field and answer with pooled readings:
+// plausible, but wrong, numbers.
+func checkAcross(resp *kairoxQueryResponse) error {
+	for _, answer := range resp.Queries {
+		for _, result := range answer.Results {
+			if len(result.Values) > 0 && result.Across == nil {
+				return errAcrossUnsupported
+			}
+		}
+	}
+	return nil
 }
 
 type kairoxGroupByEntry struct {
@@ -282,6 +311,7 @@ func frameValueKind(points []point) (kind valueKind, stringify bool) {
 //   - tag values of the series, when the series has a single value for a tag
 //   - the grouped tag value from `group_by` tag entries (takes precedence)
 //   - the group number of time, value and bin groupers, when present
+//   - the across_series aggregator of a combined series
 func resultLabels(result kairoxResult) data.Labels {
 	labels := data.Labels{}
 
@@ -314,6 +344,9 @@ func resultLabels(result kairoxResult) data.Labels {
 		}
 	}
 
+	if result.Across != nil {
+		labels[acrossLabel] = result.Across.Aggregator
+	}
 	return labels
 }
 

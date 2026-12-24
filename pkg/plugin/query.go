@@ -24,6 +24,10 @@ type queryModel struct {
 	Limit       *int              `json:"-"`
 	TimeZone    string            `json:"timeZone"`
 
+	// AcrossSeries combines the aggregated series per time bucket with each of
+	// these aggregators. Empty pools the points of all series, as KairosDB does.
+	AcrossSeries []string `json:"acrossSeries"`
+
 	AutoSample           bool   `json:"autoSample"`
 	AutoSampleAggregator string `json:"autoSampleAggregator"`
 }
@@ -83,6 +87,7 @@ type aggregatorModel struct {
 	Trim           string   `json:"trim"`
 	FilterOp       string   `json:"filterOp"`
 	Threshold      *float64 `json:"threshold"`
+	TrimEnds       bool     `json:"trimEnds"`
 	Interpolation  string   `json:"interpolation"`
 	State          string   `json:"state"`
 }
@@ -100,8 +105,13 @@ type kairoxMetricQuery struct {
 	Tags        map[string][]string `json:"tags,omitempty"`
 	GroupBy     []kairoxGroupBy     `json:"group_by,omitempty"`
 	Aggregators []map[string]any    `json:"aggregators,omitempty"`
+	Across      *kairoxAcross       `json:"across_series,omitempty"`
 	Limit       int                 `json:"limit,omitempty"`
 	Order       string              `json:"order,omitempty"`
+}
+
+type kairoxAcross struct {
+	Aggregators []string `json:"aggregators"`
 }
 
 type kairoxGroupBy struct {
@@ -175,6 +185,11 @@ func buildKairoxQueryWithContext(q queryModel, from, to time.Time, qc queryConte
 		metricQuery.Aggregators = append([]map[string]any{auto}, metricQuery.Aggregators...)
 	}
 
+	metricQuery.Across, err = buildAcross(q.AcrossSeries, metricQuery.Aggregators)
+	if err != nil {
+		return kairoxQueryRequest{}, err
+	}
+
 	timeZone, err := resolveTimeZone(q.TimeZone, qc.DefaultTimeZone)
 	if err != nil {
 		return kairoxQueryRequest{}, err
@@ -203,6 +218,53 @@ func buildKairoxQueryWithContext(q queryModel, from, to time.Time, qc queryConte
 		TimeZone:      timeZone,
 		Metrics:       []kairoxMetricQuery{metricQuery},
 	}, nil
+}
+
+var acrossAggregators = map[string]struct{}{
+	"avg": {}, "min": {}, "max": {}, "sum": {}, "count": {},
+}
+
+// buildAcross makes the across_series step, or nil when it is off. KairoX
+// refuses it unless the aggregators give every series the same time buckets;
+// checking here gives a message that names the editor's fields.
+func buildAcross(names []string, aggregators []map[string]any) (*kairoxAcross, error) {
+	var across []string
+	for _, name := range uniqueTrimmed(names) {
+		name = strings.ToLower(name)
+		if _, ok := acrossAggregators[name]; !ok {
+			return nil, fmt.Errorf("across series must be avg, min, max, sum or count, got %q", name)
+		}
+		if !containsString(across, name) {
+			across = append(across, name)
+		}
+	}
+	if len(across) == 0 {
+		return nil, nil
+	}
+	if !hasSharedBuckets(aggregators) {
+		return nil, errors.New("across series needs an aggregator with a sampling, such as avg, " +
+			"so that all series share time buckets (gaps and least_squares do not count)")
+	}
+	return &kairoxAcross{Aggregators: across}, nil
+}
+
+// hasSharedBuckets reports whether the chain gives every series the same
+// timestamps. least_squares returns points at each series' own times, and gaps
+// only adds to the points it is given.
+func hasSharedBuckets(aggregators []map[string]any) bool {
+	shared := false
+	for _, aggregator := range aggregators {
+		switch aggregator["name"] {
+		case "gaps":
+		case "least_squares":
+			shared = false
+		default:
+			if _, ok := aggregator["sampling"]; ok {
+				shared = true
+			}
+		}
+	}
+	return shared
 }
 
 // resolveTimeZone picks the query's zone, then the data source default, and
@@ -385,12 +447,15 @@ func buildAggregator(a aggregatorModel) (map[string]any, error) {
 		}
 
 	case "gaps":
-		// gaps marks empty buckets; it takes sampling only (no align_start_time).
+		// gaps marks empty buckets; it takes sampling and trim (no align_start_time).
 		sampling, err := buildSampling(a.SamplingValue, a.SamplingUnit, "minutes")
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		out["sampling"] = sampling
+		if a.TrimEnds {
+			out["trim"] = true
+		}
 
 	case "percentile":
 		if a.Percentile == nil {
