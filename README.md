@@ -10,8 +10,9 @@ Use [KairoX](https://github.com/KairoX-DB/KairoX) time series in Grafana dashboa
 - Per-series legends from KairoX tags, or custom aliases with `{{tag}}` placeholders.
 - Numeric, boolean and text series, multiple grouped series per query, and `null` gaps.
 - Three authentication modes: none, KairoX API key (Bearer token) and HTTP Basic auth. Secrets are stored as secure JSON data and handled only by the backend.
-- Configurable request timeout and optional TLS certificate verification skip.
+- Configurable request timeout, default time zone, TLS options (custom CA certificate, client certificate, skip verification) and private data source connect.
 - Health checks that verify connectivity, credentials and read access to metrics.
+- Per-query time zone, optional automatic sampling sized from the panel, and tag suggestions scoped to the chosen metric.
 - Works with Grafana alerting and Grafana Cloud.
 
 ## Requirements
@@ -22,20 +23,35 @@ Use [KairoX](https://github.com/KairoX-DB/KairoX) time series in Grafana dashboa
 
 ## Installation
 
-Grafana Cloud only loads plugins that are published and signed in the Grafana plugin catalog.
+**Full guide: [docs/INSTALL.md](docs/INSTALL.md)**: Linux, Windows, macOS, Docker, Docker Compose, Kubernetes (Helm), offline installs, upgrades and troubleshooting.
 
-### Grafana Cloud
+Quick install on a self-managed Grafana (Linux):
 
-1. Make sure the KairoX data source is available in the catalog for your stack. If it is not listed yet, it has not been published or enabled for your organization.
-2. In Grafana, open **Connections → Data sources**, choose **Add new data source**, search for **KairoX** and select it.
-3. Configure the data source as described in [Configure the data source](#configure-the-data-source) and choose **Save & test**.
+```sh
+sudo grafana cli \
+  --pluginUrl https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip \
+  plugins install kairox-datasource
+```
 
-A Grafana Cloud organization administrator can review plugins available to the organization under **Org settings → My Plugins**.
+Release archives are unsigned until the plugin is signed through the Grafana catalog, so allow this plugin in the `[plugins]` section of `grafana.ini` (or with `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource`) and restart Grafana:
 
-### Self-managed Grafana
+```ini
+[plugins]
+allow_loading_unsigned_plugins = kairox-datasource
+```
 
-- **From the catalog:** in Grafana open **Administration → Plugins and data → Plugins**, search for **KairoX** and choose **Install**. On the command line you can run `grafana cli plugins install kairox-datasource`.
-- **From a release archive (offline or air-gapped installations):** download `kairox-datasource-<version>.zip` from the [releases page](https://github.com/KairoX-DB/kairox-grafana-connector/releases), compare its checksum with the published `.sha256` and `.sha1` files, extract it into your Grafana plugins directory (for example `/var/lib/grafana/plugins/`) so that the directory contains `kairox-datasource/plugin.json`, and restart Grafana. Grafana loads only signed plugins by default. Catalog release archives include a `MANIFEST.txt` signature; unsigned initial-review or development builds need Grafana's development mode or `allow_loading_unsigned_plugins = kairox-datasource`.
+Docker (Grafana 11.5 or later):
+
+```sh
+docker run -d -p 3000:3000 --name grafana \
+  -e "GF_PLUGINS_PREINSTALL_SYNC=kairox-datasource@1.1.0@https://github.com/KairoX-DB/kairox-grafana-connector/releases/download/v1.1.0/kairox-datasource-1.1.0.zip" \
+  -e "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=kairox-datasource" \
+  grafana/grafana:latest
+```
+
+Downloads are on the [releases page](https://github.com/KairoX-DB/kairox-grafana-connector/releases); [`releases/latest/download/kairox-datasource.zip`](https://github.com/KairoX-DB/kairox-grafana-connector/releases/latest/download/kairox-datasource.zip) always points to the newest release (from 1.1.0). Each release also has `.sha256` and `.sha1` checksums.
+
+**Grafana Cloud** only runs plugins that are signed and published in the Grafana plugin catalog. Until KairoX is listed there, use a self-managed Grafana. Once it is listed, install it from **Administration → Plugins and data → Plugins**, and use [private data source connect](https://grafana.com/docs/grafana-cloud/connect-externally-hosted/private-data-source-connect/) to reach a KairoX server in your own network.
 
 After installation, open **Connections → Data sources → Add new data source → KairoX**, or provision the data source with YAML as shown in [Provisioning](#provisioning).
 
@@ -48,7 +64,11 @@ After installation, open **Connections → Data sources → Add new data source 
 | **API key** | Shown when **API key** is selected. A KairoX API key (`kx_...`). Sent as `Authorization: Bearer <key>`. Stored as secure JSON data. |
 | **Username** | Shown when **Basic auth** is selected. A KairoX user name, or any user name when the password field holds an API key. |
 | **Password** | Shown when **Basic auth** is selected. The user's password, or an API key. Stored as secure JSON data. |
+| **Default time zone** | Optional IANA time zone, for example `Asia/Kolkata`. Used for queries that have no time zone of their own, such as alerting and other backend-only queries. Empty means UTC. |
 | **Skip TLS verify** | Skip TLS certificate verification for HTTPS URLs. Only use this with self-signed certificates you trust. |
+| **CA certificate** | Verify the KairoX server certificate against your own CA certificate (PEM). Stored as secure JSON data. |
+| **TLS client auth** | Present a client certificate (mutual TLS): paste the client certificate and key (PEM), and optionally a **Server name** to verify when it differs from the URL host. Stored as secure JSON data. |
+| **Secure Socks Proxy** | Connect to KairoX through Grafana's private data source connect (PDC). Use this in Grafana Cloud when KairoX is not reachable from the internet. Requires a PDC agent in your network. |
 | **Timeout** | Timeout for each KairoX request, in seconds. Default `30`, minimum `1`, maximum `300`. |
 
 Choose **Save & test**. A successful test looks like:
@@ -85,26 +105,30 @@ Basic auth also works with an API key: enter any user name and use the API key a
 | **Aggregators** | Aggregators applied by KairoX in the order listed, top to bottom. See [Aggregators](#aggregators). |
 | **Alias** | Legend name for each series. Supports `{{tag}}` placeholders and `{{metric}}`. |
 | **Order** | `Default (ascending)`, `Ascending` or `Descending`. Grafana always receives points sorted by ascending time. |
-| **Limit** | Maximum number of points returned per series. Leave empty for no limit. |
+| **Limit** | Maximum number of points returned per series: a whole number of `0` or more. Leave empty for no limit. |
+| **Time zone** | Optional IANA time zone used for calendar-based bucketing (days, weeks, months, years). Empty uses the dashboard time zone (the browser zone when the dashboard uses the browser's time), or the data source's **Default time zone** for alerting. |
+| **Auto sample** | Off by default (raw points). When on, and the query has no aggregator with a sampling window, an aggregator (**Auto sample function**: `avg`, `min`, `max`, `sum`, `count`, `first` or `last`) is added with a window of the larger of the panel interval and time range ÷ max data points, aligned to the sampling window. If the query already has an aggregator with a sampling window (the range aggregators, `gaps`, `twa`, `interpolate`, `at_time` or `duration_in_state`), auto sample is skipped and the editor says so. |
+
+Once a metric is chosen, tag name and value suggestions are limited to the tags that metric has in the selected time range. Without a metric, or if that lookup fails, the editor falls back to all tag names and values.
 
 Queries without a metric are not sent to KairoX. Incomplete tag rows are reported in the editor and rejected by the backend with a readable message.
 
 ### Aggregators
 
-All sampling values are whole numbers of at least `1`. Unless stated otherwise, the sampling unit defaults to minutes. `Align start` can only be enabled for the range aggregators that support it; it is sent as `align_start_time: true` only when enabled.
+All sampling values are whole numbers of at least `1`. Unless stated otherwise, the sampling unit defaults to minutes. The range aggregators also offer three alignment options, each sent only when enabled: **Align start** (`align_start_time`) stamps each point with its bucket start, **Align end** (`align_end_time`) with its bucket end, and **Align sampling** (`align_sampling`) snaps buckets to whole units of the sampling window. Align start and Align end are mutually exclusive. KairoX currently parses `align_sampling` but it has no effect yet: results are the same with or without it.
 
 | Aggregator | Parameters | Description |
 | --- | --- | --- |
-| `avg` | Sampling, Align start | Mean of each time bucket. |
-| `count` | Sampling, Align start | Number of points in each time bucket. |
-| `dev` | Sampling, Align start | Sample standard deviation of each time bucket. |
-| `first` | Sampling, Align start | First value of each time bucket. |
-| `last` | Sampling, Align start | Last value of each time bucket. |
-| `least_squares` | Sampling, Align start | Two points on the line that best fits each time bucket. |
-| `max` | Sampling, Align start | Largest value of each time bucket. |
-| `min` | Sampling, Align start | Smallest value of each time bucket. |
-| `sum` | Sampling, Align start | Sum of each time bucket. |
-| `percentile` | Sampling, Align start, Percentile | Value at a percentile of each time bucket. Percentile must be greater than `0` and at most `1` (for example `0.95`). |
+| `avg` | Sampling, Align start/end/sampling | Mean of each time bucket. |
+| `count` | Sampling, Align start/end/sampling | Number of points in each time bucket. |
+| `dev` | Sampling, Align start/end/sampling | Sample standard deviation of each time bucket. |
+| `first` | Sampling, Align start/end/sampling | First value of each time bucket. |
+| `last` | Sampling, Align start/end/sampling | Last value of each time bucket. |
+| `least_squares` | Sampling, Align start/end/sampling | Two points on the line that best fits each time bucket. |
+| `max` | Sampling, Align start/end/sampling | Largest value of each time bucket. |
+| `min` | Sampling, Align start/end/sampling | Smallest value of each time bucket. |
+| `sum` | Sampling, Align start/end/sampling | Sum of each time bucket. |
+| `percentile` | Sampling, Align start/end/sampling, Percentile | Value at a percentile of each time bucket. Percentile must be greater than `0` and at most `1` (for example `0.95`). |
 | `gaps` | Sampling | Adds a `null` point at the start of every empty bucket. |
 | `diff` | None | Difference from the previous point. |
 | `scale` | Factor | Multiplies each value by the factor. |
@@ -139,7 +163,7 @@ With an alias, `{{tag}}` is replaced by the value of the label with that name, a
 
 ### Template variables
 
-Dashboard variables and template variables work in the **Metric**, tag **name**, tag **values**, **Group by** and **Alias** fields, using the usual Grafana syntax (`$host`, `${host}`, or `[[host]]`). They are interpolated before the query is sent to KairoX.
+Dashboard variables and template variables work in the **Metric**, tag **name**, tag **values**, **Group by** and **Alias** fields, using the usual Grafana syntax (`$host`, `${host}`, or `[[host]]`). They are interpolated before the query is sent to KairoX. Variables with multiple values or **All** are expanded to one entry each: in tag values they become a list of accepted values, and in **Group by** each value becomes a group by tag.
 
 Template variables are not interpolated inside aggregator parameters, **Order** or **Limit**; those accept numbers and fixed options only. The data source does not provide a variable query editor, so use custom, text box, query (from another data source such as Prometheus or a SQL data source) or other variable types to build dashboard variables.
 
@@ -166,7 +190,7 @@ datasources:
       apiKey: $KAIROX_API_KEY
 ```
 
-Supported `jsonData` fields are `authType` (`none`, `apiKey`, `basic`), `basicUser`, `tlsSkipVerify` and `timeoutSeconds`. Supported `secureJsonData` fields are `apiKey` and `basicAuthPassword`.
+Supported `jsonData` fields are `authType` (`none`, `apiKey`, `basic`), `basicUser`, `timeoutSeconds`, `defaultTimeZone`, `tlsSkipVerify`, `tlsAuthWithCACert`, `tlsAuth`, `serverName` and `enableSecureSocksProxy`. Supported `secureJsonData` fields are `apiKey`, `basicAuthPassword`, `tlsCACert`, `tlsClientCert` and `tlsClientKey`.
 
 The repository's [`provisioning/datasources/datasources.yml`](https://github.com/KairoX-DB/kairox-grafana-connector/blob/main/provisioning/datasources/datasources.yml) is a ready-to-use example for a passwordless development server, with the API key and Basic auth variants in comments.
 
@@ -194,16 +218,24 @@ If KairoX runs in a mode that does not require authentication, omit `KAIROX_API_
 | `KairoX returned HTTP 404` | The URL usually points to the wrong place. It must be the root of the KairoX server (or its reverse-proxy subpath), without `/api/v1` and without a query string. |
 | `KairoX returned HTTP 503` or connection errors | KairoX, its storage (Cassandra) or the network path is unavailable. Check `GET <url>/api/v1/health/check` and KairoX's own logs. |
 | Requests time out | Raise **Timeout** (up to 300 seconds), narrow the time range or add tag filters, or increase the request timeout on the KairoX/Cassandra side. |
-| TLS certificate errors | Use a certificate trusted by Grafana, or enable **Skip TLS verify** only for a self-signed certificate you control. |
+| TLS certificate errors | Use a certificate trusted by Grafana, add your CA under **CA certificate**, or enable **Skip TLS verify** only for a self-signed certificate you control. |
 | The metric list is empty | The credentials can authenticate but no metrics are visible. Check KairoX metric names and access rules; you can still type a metric name manually in the query editor. |
 | A series shows `null` gaps | The `gaps` aggregator adds `null` points for empty buckets on purpose; or KairoX has no data for part of the range. |
+
+### Error statuses
+
+Query errors carry a status so Grafana (and alert rules) can tell them apart: `400` for invalid queries or settings and KairoX `400`/`422`/`413`; `401` and `403` for rejected or insufficient credentials; `404` for a wrong URL; `429` when KairoX is overloaded or rate limiting (all query slots busy); `504` for timeouts; `409` when the query was cancelled on the server; `503` when KairoX is unavailable; and `502` for other upstream or network failures.
+
+### Partial data
+
+If KairoX answers while its storage is unavailable, it returns partial points from its write-ahead log with an `X-KairoX-Partial` header. The panel shows the returned points with a warning notice, so treat the data as incomplete until the warning goes away.
 
 ## Limitations
 
 - **Groupers:** the query editor filters and groups by tags. KairoX can also group by time, value ranges and bins; when a result or another dashboard client uses those groupers, the plugin still displays them using KairoX's `group_number`/`bin_number` labels.
 - **Aggregators:** `save_as` and `score` are not available in the editor.
 - **Variables:** the data source does not implement a Grafana variable query editor (see [Template variables](#template-variables)).
-- **Partial results:** if KairoX answers a query while Cassandra is unavailable, it returns partial points from its write-ahead log with an `X-KairoX-Partial` header. The plugin displays the returned points but does not currently surface that header as a warning.
+- **`align_sampling`:** accepted and sent, but KairoX does not act on it yet (see [Aggregators](#aggregators)).
 
 ## License
 

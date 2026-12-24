@@ -16,6 +16,10 @@ import (
 // response that the plugin turns into Grafana data frames.
 type kairoxQueryResponse struct {
 	Queries []kairoxQueryAnswer `json:"queries"`
+
+	// Partial is the x-kairox-partial response header (not part of the body):
+	// non-empty when KairoX answered without its storage backend.
+	Partial string `json:"-"`
 }
 
 type kairoxQueryAnswer struct {
@@ -159,6 +163,10 @@ func frameFromResult(result kairoxResult, metric, alias string) (*data.Frame, er
 	valueField.Config = &data.FieldConfig{DisplayNameFromDS: legend}
 
 	frame := data.NewFrame(legend, data.NewField("Time", nil, times), valueField)
+	frame.Meta = &data.FrameMeta{
+		Type:        data.FrameTypeTimeSeriesMulti,
+		TypeVersion: data.FrameTypeVersion{0, 1},
+	}
 	return frame, nil
 }
 
@@ -386,4 +394,35 @@ func displayName(metric, alias string, labels data.Labels) string {
 	}
 
 	return metric + "{" + strings.Join(parts, ", ") + "}"
+}
+
+// partialNotice is the warning shown when KairoX answered from its
+// write-ahead log only.
+func partialNotice(partial string) data.Notice {
+	return data.Notice{
+		Severity: data.NoticeSeverityWarning,
+		Text: fmt.Sprintf(
+			"KairoX returned partial data (%s): storage was unavailable, so only recently written points are shown.",
+			partial,
+		),
+	}
+}
+
+// addPartialNotice attaches the partial-data warning to every frame, or
+// returns one empty frame carrying it when there are none.
+func addPartialNotice(frames data.Frames, partial string) data.Frames {
+	if partial == "" {
+		return frames
+	}
+
+	if len(frames) == 0 {
+		frames = data.Frames{data.NewFrame("")}
+	}
+	for _, frame := range frames {
+		if frame.Meta == nil {
+			frame.Meta = &data.FrameMeta{}
+		}
+		frame.Meta.Notices = append(frame.Meta.Notices, partialNotice(partial))
+	}
+	return frames
 }

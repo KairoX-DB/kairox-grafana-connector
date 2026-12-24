@@ -1,0 +1,124 @@
+name: Build KairoX plugin
+description: >-
+  Install dependencies, check, test and build the frontend and the backend for every
+  platform, sign the plugin when a Grafana access policy token is given, then package
+  dist/ into artifacts/ as a ZIP with SHA-1 and SHA-256 checksums and validate it.
+  Used by both the CI and the Release workflows so they build identical archives.
+
+inputs:
+  grafana-access-policy-token:
+    description: Grafana access policy token for signing. Leave empty to build an unsigned archive.
+    required: false
+    default: ''
+
+outputs:
+  version:
+    description: Plugin version from dist/plugin.json.
+    value: ${{ steps.package.outputs.version }}
+  signed:
+    description: '"true" when the archive contains a MANIFEST.txt signature.'
+    value: ${{ steps.sign.outputs.signed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Check types
+      shell: bash
+      run: npm run typecheck
+
+    - name: Lint
+      shell: bash
+      run: npm run lint
+
+    - name: Unit tests (frontend)
+      shell: bash
+      run: npm run test:ci
+
+    - name: Build frontend
+      shell: bash
+      run: npm run build
+
+    - name: Setup Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+
+    - name: Vet backend
+      shell: bash
+      run: go vet ./pkg/...
+
+    - name: Unit tests (backend)
+      shell: bash
+      run: go test -count=1 ./pkg/...
+
+    - name: Build backend for all platforms
+      shell: bash
+      run: |
+        set -euo pipefail
+        for target in linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64; do
+          os="${target%/*}"
+          arch="${target#*/}"
+          out="dist/gpx_kairox_${os}_${arch}"
+          if [ "${os}" = "windows" ]; then
+            out="${out}.exe"
+          fi
+          echo "Building ${out}"
+          # GOARM=7 only affects linux/arm (32-bit Raspberry Pi OS and other ARMv7 boards).
+          CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" GOARM=7 go build -trimpath -ldflags '-s -w' -o "${out}" ./pkg
+        done
+        chmod +x dist/gpx_kairox_linux_* dist/gpx_kairox_darwin_*
+
+    - name: Sign plugin
+      id: sign
+      shell: bash
+      env:
+        GRAFANA_ACCESS_POLICY_TOKEN: ${{ inputs.grafana-access-policy-token }}
+      run: |
+        set -euo pipefail
+        if [ -n "${GRAFANA_ACCESS_POLICY_TOKEN}" ]; then
+          npm run sign
+          test -f dist/MANIFEST.txt
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::GRAFANA_ACCESS_POLICY_TOKEN is not configured; building an unsigned archive."
+          echo "signed=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Package plugin
+      id: package
+      shell: bash
+      run: |
+        set -euo pipefail
+        VERSION="$(node -p "require('./dist/plugin.json').info.version")"
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        rm -rf artifacts
+        mkdir -p artifacts/kairox-datasource
+        cp -r dist/. artifacts/kairox-datasource/
+        cd artifacts
+        zip -qr "kairox-datasource-${VERSION}.zip" kairox-datasource
+        sha256sum "kairox-datasource-${VERSION}.zip" | cut -d' ' -f1 > "kairox-datasource-${VERSION}.zip.sha256"
+        sha1sum "kairox-datasource-${VERSION}.zip" | cut -d' ' -f1 > "kairox-datasource-${VERSION}.zip.sha1"
+        # The same archive under a fixed name, so .../releases/latest/download/kairox-datasource.zip
+        # always serves the newest release.
+        cp "kairox-datasource-${VERSION}.zip" kairox-datasource.zip
+        rm -rf kairox-datasource
+        ls -l
+
+    - name: Validate plugin archive
+      shell: bash
+      run: |
+        set -euo pipefail
+        VERSION="${{ steps.package.outputs.version }}"
+        docker run --pull=always --rm \
+          -v "$PWD/artifacts/kairox-datasource-${VERSION}.zip:/archive.zip" \
+          grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip

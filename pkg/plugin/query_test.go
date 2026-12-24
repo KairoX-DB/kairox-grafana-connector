@@ -116,7 +116,7 @@ func TestBuildKairoxQueryOrderAndLimit(t *testing.T) {
 		{name: "desc trimmed", order: " Desc ", want: `{"start_absolute":0,"end_absolute":1000,"metrics":[{"name":"m","order":"desc"}]} `},
 		{name: "limit", limit: intPtr(25), want: `{"start_absolute":0,"end_absolute":1000,"metrics":[{"name":"m","limit":25}]} `},
 		{name: "invalid order", order: "sideways", wantErr: "order must be"},
-		{name: "negative limit", limit: intPtr(-1), wantErr: "limit must be a positive whole number"},
+		{name: "negative limit", limit: intPtr(-1), wantErr: "limit must be a whole number of 0 or more"},
 	}
 
 	for _, tc := range cases {

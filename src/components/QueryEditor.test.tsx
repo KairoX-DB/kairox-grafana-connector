@@ -11,13 +11,15 @@ type MockDataSource = {
   listMetricNames: jest.Mock;
   listTagNames: jest.Mock;
   listTagValues: jest.Mock;
+  listMetricTags: jest.Mock;
 };
 
-function setup(query: Partial<KairoxQuery> = {}, overrides: Partial<MockDataSource> = {}) {
+function setup(query: Partial<KairoxQuery> = {}, overrides: Partial<MockDataSource> = {}, range?: unknown) {
   const datasource: MockDataSource = {
     listMetricNames: jest.fn().mockResolvedValue(['plant.cpu.usage', 'plant.memory.used']),
     listTagNames: jest.fn().mockResolvedValue(['host', 'env']),
     listTagValues: jest.fn().mockResolvedValue(['web-01', 'web-02']),
+    listMetricTags: jest.fn().mockResolvedValue({ host: ['h1', 'h2'], dc: ['east'] }),
     ...overrides,
   };
   const onChange = jest.fn();
@@ -31,6 +33,7 @@ function setup(query: Partial<KairoxQuery> = {}, overrides: Partial<MockDataSour
         query={fullQuery}
         onChange={onChange}
         onRunQuery={onRunQuery}
+        range={range as never}
       />
     </ThemeContext.Provider>
   );
@@ -157,5 +160,104 @@ describe('QueryEditor', () => {
 
     expect(await screen.findByText('Could not load KairoX metadata')).toBeInTheDocument();
     expect(await screen.findByText(/Forbidden/)).toBeInTheDocument();
+  });
+
+  it('toggles align options so start and end are never both set', () => {
+    const { onChange } = setup({
+      metric: 'cpu',
+      aggregators: [{ ...newAggregator('avg'), alignStartTime: true }],
+    });
+
+    fireEvent.click(screen.getByLabelText('Align end'));
+    expect(lastChange(onChange).aggregators?.[0]).toMatchObject({ alignEndTime: true, alignStartTime: false });
+
+    fireEvent.click(screen.getByLabelText('Align sampling'));
+    expect(lastChange(onChange).aggregators?.[0].alignSampling).toBe(true);
+  });
+
+  it('sets the time zone and auto sample options', () => {
+    const { onChange } = setup({ metric: 'cpu' });
+
+    fireEvent.change(screen.getByLabelText('Time zone'), { target: { value: 'Asia/Kolkata' } });
+    expect(lastChange(onChange).timeZone).toBe('Asia/Kolkata');
+
+    expect(screen.queryByText('Auto sample function')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Auto sample'));
+    expect(lastChange(onChange).autoSample).toBe(true);
+  });
+
+  it('shows the auto sample function and a note when a sampling aggregator exists', () => {
+    setup({ metric: 'cpu', autoSample: true, aggregators: [newAggregator('avg')] });
+
+    expect(screen.getByText('Auto sample function')).toBeInTheDocument();
+    expect(screen.getByText(/already has a sampling aggregator/)).toBeInTheDocument();
+  });
+
+  it('shows the auto sample note for non-range aggregators that carry a sampling window', () => {
+    setup({ metric: 'cpu', autoSample: true, aggregators: [newAggregator('gaps')] });
+
+    expect(screen.getByText(/already has a sampling aggregator/)).toBeInTheDocument();
+  });
+
+  it('hides the auto sample note when no aggregator has a sampling window', () => {
+    setup({ metric: 'cpu', autoSample: true, aggregators: [newAggregator('scale')] });
+
+    expect(screen.queryByText(/already has a sampling aggregator/)).not.toBeInTheDocument();
+  });
+
+  it('changes the auto sample aggregator', () => {
+    const { onChange, onRunQuery } = setup({ metric: 'cpu', autoSample: true });
+
+    fireEvent.click(screen.getByLabelText('max'));
+    expect(lastChange(onChange).autoSampleAggregator).toBe('max');
+    expect(onRunQuery).toHaveBeenCalled();
+  });
+
+  it('flags an invalid limit', () => {
+    setup({ metric: 'cpu', limit: 1.5 });
+
+    expect(screen.getByText('Limit must be a whole number of 0 or more.')).toBeInTheDocument();
+  });
+
+  it('loads tags scoped to the metric with the dashboard time range', async () => {
+    const range = { from: { valueOf: () => 1000 }, to: { valueOf: () => 2000 } };
+    const { datasource } = setup({ metric: 'cpu' }, {}, range);
+
+    await waitFor(() => expect(datasource.listMetricTags).toHaveBeenCalledTimes(1));
+    expect(datasource.listMetricTags).toHaveBeenCalledWith('cpu', { from: 1000, to: 2000 });
+  });
+
+  it('does not load scoped tags without a metric or for template variables', async () => {
+    const empty = setup({ metric: '' });
+    const variable = setup({ metric: '$metric' });
+
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(empty.datasource.listMetricTags).not.toHaveBeenCalled();
+    expect(variable.datasource.listMetricTags).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the global tag lists when the scoped request fails', async () => {
+    const { datasource } = setup(
+      { metric: 'cpu', tags: [{ key: 'host', values: '' }] },
+      { listMetricTags: jest.fn().mockRejectedValue(new Error('boom')) }
+    );
+
+    await waitFor(() => expect(datasource.listMetricTags).toHaveBeenCalled());
+    expect(screen.queryByText(/Could not load KairoX metadata/)).not.toBeInTheDocument();
+    fireEvent.focus(screen.getByLabelText('Tag values 1'));
+    fireEvent.keyDown(screen.getByLabelText('Tag values 1'), { key: 'ArrowDown' });
+    expect(await screen.findByText('web-01')).toBeInTheDocument();
+  });
+
+  it('suggests only the selected tag key values when scoped', async () => {
+    const { datasource } = setup({ metric: 'cpu', tags: [{ key: 'host', values: '' }] });
+
+    await waitFor(() => expect(datasource.listMetricTags).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.focus(screen.getByLabelText('Tag values 1'));
+    fireEvent.keyDown(screen.getByLabelText('Tag values 1'), { key: 'ArrowDown' });
+    expect(await screen.findByText('h1')).toBeInTheDocument();
+    expect(screen.queryByText('east')).not.toBeInTheDocument();
+    expect(screen.queryByText('web-01')).not.toBeInTheDocument();
   });
 });

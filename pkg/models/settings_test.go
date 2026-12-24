@@ -129,3 +129,32 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultTimeZone(t *testing.T) {
+	load := func(jsonData string) *PluginSettings {
+		t.Helper()
+		settings, err := LoadPluginSettings(backend.DataSourceInstanceSettings{
+			URL:      "http://localhost:8080",
+			JSONData: []byte(jsonData),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+
+	if zone := load(`{"defaultTimeZone":" Asia/Kolkata "}`).DefaultTimeZone; zone != "Asia/Kolkata" {
+		t.Errorf("DefaultTimeZone = %q", zone)
+	}
+	if err := load(`{"defaultTimeZone":"Europe/Berlin"}`).Validate(); err != nil {
+		t.Errorf("valid zone rejected: %v", err)
+	}
+	if err := load(`{}`).Validate(); err != nil {
+		t.Errorf("empty zone rejected: %v", err)
+	}
+	for _, bad := range []string{"Mars/Base", "Local"} {
+		if err := load(`{"defaultTimeZone":"` + bad + `"}`).Validate(); err == nil || !strings.Contains(err.Error(), "default time zone") {
+			t.Errorf("zone %q: got %v", bad, err)
+		}
+	}
+}

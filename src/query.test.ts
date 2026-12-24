@@ -3,6 +3,7 @@ import {
   DEFAULT_SAMPLING_UNIT,
   DEFAULT_TIMEOUT_SECONDS,
   getAggregatorDef,
+  isValidLimit,
   joinTagValues,
   newAggregator,
   parseTagValues,
@@ -170,5 +171,44 @@ describe('validateQuery', () => {
       ],
     };
     expect(validateQuery(query)).toEqual([]);
+  });
+
+  it('rejects aligning to both start and end', () => {
+    const errors = validateQuery({
+      refId: 'A',
+      metric: 'cpu',
+      aggregators: [{ ...newAggregator('avg'), alignStartTime: true, alignEndTime: true }],
+    });
+    expect(errors).toEqual([expect.stringContaining('cannot both be enabled')]);
+  });
+
+  it('allows alignSampling with either start or end alignment', () => {
+    for (const patch of [{ alignStartTime: true }, { alignEndTime: true, alignStartTime: false }]) {
+      expect(
+        validateQuery({
+          refId: 'A',
+          metric: 'cpu',
+          aggregators: [{ ...newAggregator('sum'), alignSampling: true, ...patch }],
+        })
+      ).toEqual([]);
+    }
+  });
+
+  it('offers the alignment options on range aggregators only', () => {
+    expect(getAggregatorDef('avg')?.params).toEqual(expect.arrayContaining(['alignSampling', 'alignEndTime']));
+    expect(getAggregatorDef('rate')?.params).not.toContain('alignSampling');
+  });
+
+  it('validates limit as a whole number of 0 or more', () => {
+    for (const limit of [0, 1, 500]) {
+      expect(validateQuery({ refId: 'A', metric: 'cpu', limit })).toEqual([]);
+    }
+    for (const limit of [-1, 1.5, NaN]) {
+      expect(validateQuery({ refId: 'A', metric: 'cpu', limit })).toEqual([
+        'Limit must be a whole number of 0 or more.',
+      ]);
+    }
+    expect(isValidLimit(undefined)).toBe(true);
+    expect(isValidLimit(2.5)).toBe(false);
   });
 });

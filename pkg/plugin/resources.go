@@ -3,10 +3,13 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
@@ -17,10 +20,17 @@ const (
 	resourceMetrics  = "/metrics"
 	resourceTagNames = "/tagnames"
 	resourceTagValue = "/tagvalues"
+	resourceTags     = "/tags"
+
+	defaultTagsRange = 24 * time.Hour
 )
 
 type listResponse struct {
 	Results []string `json:"results"`
+}
+
+type tagsResponse struct {
+	Tags map[string][]string `json:"tags"`
 }
 
 type errorResponse struct {
@@ -40,6 +50,10 @@ func (d *Datasource) CallResource(ctx context.Context, req *backend.CallResource
 	}
 
 	path, query := resourcePathAndQuery(req)
+
+	if path == resourceTags {
+		return d.callTags(ctx, query, sender)
+	}
 
 	var (
 		results []string
@@ -100,4 +114,59 @@ func sendJSON(sender backend.CallResourceResponseSender, status int, payload any
 		},
 		Body: body,
 	})
+}
+
+// callTags serves GET tags?metric=<name>&from=<ms>&to=<ms>: the tag names and
+// values of one metric over the range (default: the last 24 hours).
+func (d *Datasource) callTags(ctx context.Context, query url.Values, sender backend.CallResourceResponseSender) error {
+	metric := strings.TrimSpace(query.Get("metric"))
+	if metric == "" {
+		return sendJSON(sender, http.StatusBadRequest, errorResponse{Error: "metric is required"})
+	}
+
+	from, to, err := tagsRange(query, time.Now())
+	if err != nil {
+		return sendJSON(sender, http.StatusBadRequest, errorResponse{Error: err.Error()})
+	}
+
+	tags, err := d.client.Tags(ctx, metric, from, to)
+	if err != nil {
+		return sendJSON(sender, int(statusForError(err)), errorResponse{Error: friendlyError(err)})
+	}
+	return sendJSON(sender, http.StatusOK, tagsResponse{Tags: tags})
+}
+
+// tagsRange reads from/to (epoch milliseconds) and applies the defaults.
+func tagsRange(query url.Values, now time.Time) (from, to int64, err error) {
+	parse := func(name string) (int64, bool, error) {
+		raw := strings.TrimSpace(query.Get(name))
+		if raw == "" {
+			return 0, false, nil
+		}
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value < 0 {
+			return 0, false, fmt.Errorf("%s must be a time in epoch milliseconds, got %q", name, raw)
+		}
+		return value, true, nil
+	}
+
+	from, hasFrom, err := parse("from")
+	if err != nil {
+		return 0, 0, err
+	}
+	to, hasTo, err := parse("to")
+	if err != nil {
+		return 0, 0, err
+	}
+
+	if !hasTo {
+		to = now.UnixMilli()
+	}
+	if !hasFrom {
+		from = to - defaultTagsRange.Milliseconds()
+	}
+	if to < from {
+		return 0, 0, errors.New("to must not be before from")
+	}
+	return from, to, nil
 }

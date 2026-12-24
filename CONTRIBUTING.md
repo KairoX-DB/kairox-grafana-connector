@@ -69,6 +69,7 @@ name must stay `gpx_kairox` (without the platform suffix) and match `"executable
 ```sh
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/gpx_kairox_linux_amd64 ./pkg
 CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o dist/gpx_kairox_linux_arm64 ./pkg
+CGO_ENABLED=0 GOOS=linux   GOARCH=arm GOARM=7 go build -o dist/gpx_kairox_linux_arm ./pkg
 CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -o dist/gpx_kairox_darwin_amd64 ./pkg
 CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/gpx_kairox_darwin_arm64 ./pkg
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/gpx_kairox_windows_amd64.exe ./pkg
@@ -152,7 +153,7 @@ with a Grafana Cloud access policy token that has the `plugins:write` scope (see
 npm run build
 # build the platform binaries into dist/ as shown above
 # make sure Linux/macOS binaries are executable:
-chmod +x dist/gpx_kairox_linux_amd64 dist/gpx_kairox_linux_arm64 dist/gpx_kairox_darwin_amd64 dist/gpx_kairox_darwin_arm64
+chmod +x dist/gpx_kairox_linux_* dist/gpx_kairox_darwin_*
 GRAFANA_ACCESS_POLICY_TOKEN=... npm run sign     # writes dist/MANIFEST.txt
 ```
 
@@ -183,44 +184,52 @@ docker run --pull=always -v "$PWD/artifacts/kairox-datasource-1.0.0.zip:/archive
 
 ## Release process
 
-The GitHub Actions workflows live in `.github/workflows/`:
+Releases are automatic. Changing the version in `package.json` on `main` publishes a release; there
+is no need to create tags by hand.
 
-- `ci.yml` runs typecheck, lint, frontend tests, the frontend build, Go tests, Go vet and the
-  cross-platform backend build on pushes and pull requests. It signs and packages the plugin when
-  the `GRAFANA_ACCESS_POLICY_TOKEN` secret is available.
+The GitHub Actions setup:
+
+- `.github/actions/build-plugin/` is the one build used by CI and Release: typecheck, lint,
+  frontend tests, frontend build, Go vet, Go tests, backend binaries for Linux (amd64, arm64,
+  32-bit arm), macOS (amd64, arm64) and Windows (amd64), signing when the
+  `GRAFANA_ACCESS_POLICY_TOKEN` secret is set, packaging into `artifacts/` (versioned ZIP, `.sha256`,
+  `.sha1`, and the same ZIP as `kairox-datasource.zip`) and the Grafana plugin validator.
+- `ci.yml` runs that build on every push to `main` and every pull request, and attaches the ZIP and
+  checksums to the run as an artifact for 30 days. Use it to test a change before releasing.
+- `release.yml` runs on every push to `main`, on `v*` tags and by hand:
+  - **Push to `main`:** if `v<package.json version>` does not exist yet, it builds, creates the tag
+    at that commit and publishes a GitHub Release. If the tag exists, it does nothing.
+  - **`v*` tag or manual run for a tag:** checks that the tag matches `package.json`, builds and
+    publishes the release, or replaces the assets of an existing release (for example to publish a
+    signed archive).
+  - Release notes are taken from the version's section in `CHANGELOG.md`, with install instructions
+    added. A version with a hyphen (`1.2.0-beta.1`) is published as a pre-release and does not
+    become "latest".
 - `is-compatible.yml` checks the frontend bundle against the latest Grafana release.
 - `bundle-stats.yml` reports frontend bundle size changes on pull requests.
-- `release.yml` runs for `v*` tags: it verifies that the tag matches `package.json`, runs the
-  checks and tests, builds frontend and backend, and creates the ZIP archive plus `.sha256` and
-  `.sha1` checksum files. It signs with `npm run sign` when the `GRAFANA_ACCESS_POLICY_TOKEN`
-  secret is configured, then publishes or updates a GitHub Release with the archive and checksums.
 
 Release checklist:
 
-1. Update the version in `package.json` (used for `%VERSION%` in `plugin.json`) and add a
-   `CHANGELOG.md` entry. Update `version` in `package.json` only; never hardcode it in
-   `src/plugin.json`.
-2. Run all checks locally: `npm run typecheck`, `npm run lint`, `npm run test:ci`, `npm run build`,
-   `go test ./pkg/...`, `go vet ./pkg/...`.
-3. Commit, then tag and push:
-
-   ```sh
-   git tag -a v1.0.0 -m "v1.0.0"
-   git push origin v1.0.0
-   ```
-
-4. The pushed tag runs the Release workflow and creates a GitHub Release containing
-   `kairox-datasource-1.0.0.zip`, `kairox-datasource-1.0.0.zip.sha256` and
-   `kairox-datasource-1.0.0.zip.sha1`.
-5. **Before approval** the archive is unsigned and is meant for the initial catalog review (or for
-   local smoke tests in Grafana development mode). Smoke-test it in a clean Grafana instance (see
-   the development stack notes above).
+1. Set the new version in `package.json` and `package-lock.json` with
+   `npm version <x.y.z> --no-git-tag-version` (used for `%VERSION%` in `plugin.json`; never hardcode
+   it in `src/plugin.json`).
+2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`. Its contents become the release notes.
+3. Run the checks locally: `npm run typecheck`, `npm run lint`, `npm run test:ci`, `npm run build`,
+   `go vet ./pkg/...`, `go test ./pkg/...`.
+4. Merge or push to `main`. The Release workflow publishes `vx.y.z` with
+   `kairox-datasource-x.y.z.zip`, its `.sha256` and `.sha1`, and `kairox-datasource.zip`.
+   The run's summary page links to the release.
+5. **Before Grafana approves the plugin** the archive is unsigned. Smoke-test it in a clean Grafana
+   with `allow_loading_unsigned_plugins = kairox-datasource` (see [docs/INSTALL.md](docs/INSTALL.md)).
 6. **After Grafana approves the plugin and grants its signature level**, add the
    `GRAFANA_ACCESS_POLICY_TOKEN` repository secret (an access policy token with the `plugins:write`
-   scope) and re-run the Release workflow for the tag. `npm run sign` writes `dist/MANIFEST.txt`;
-   confirm that `MANIFEST.txt` is inside the extracted ZIP and that the release assets were
-   replaced with the signed archive and updated checksums. Update the catalog submission with the
-   signed archive if the submission is still in review.
+   scope) and re-run the Release workflow for the tag (**Actions → Release → Run workflow**, tag
+   `vx.y.z`). `npm run sign` writes `dist/MANIFEST.txt`; confirm that `MANIFEST.txt` is inside the
+   extracted ZIP and that the release assets were replaced with the signed archive and updated
+   checksums. Update the catalog submission with the signed archive if it is still in review.
+
+To publish a release without changing `main` (for example from a maintenance branch), push a `v*`
+tag whose version matches `package.json` on that commit.
 
 ## Submitting to the Grafana plugin catalog
 

@@ -2,6 +2,9 @@ package main
 
 import (
 	"os"
+	// Embed the IANA time zone database so zones resolve on Windows and in
+	// minimal containers that have no system zoneinfo.
+	_ "time/tzdata"
 
 	"github.com/KairoX-DB/kairox-grafana-connector/pkg/plugin"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/datasource"

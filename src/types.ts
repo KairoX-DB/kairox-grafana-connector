@@ -24,6 +24,8 @@ export interface KairoxAggregator {
   samplingValue?: number;
   samplingUnit?: SamplingUnit;
   alignStartTime?: boolean;
+  alignSampling?: boolean;
+  alignEndTime?: boolean;
   percentile?: number;
   /** Result unit for rate, sampler and duration_in_state. */
   unit?: SamplingUnit;
@@ -44,6 +46,9 @@ export interface KairoxTagFilter {
   values: string;
 }
 
+export const AUTO_SAMPLE_AGGREGATORS = ['avg', 'min', 'max', 'sum', 'count', 'first', 'last'] as const;
+export type AutoSampleAggregator = (typeof AUTO_SAMPLE_AGGREGATORS)[number];
+
 export interface KairoxQuery extends DataQuery {
   metric: string;
   tags?: KairoxTagFilter[];
@@ -53,6 +58,11 @@ export interface KairoxQuery extends DataQuery {
   alias?: string;
   order?: '' | 'asc' | 'desc';
   limit?: number;
+  /** IANA time zone. Empty means the dashboard time zone (filled in by the data source). */
+  timeZone?: string;
+  /** Add a sampling aggregator derived from the panel interval when the query has none. */
+  autoSample?: boolean;
+  autoSampleAggregator?: AutoSampleAggregator;
 }
 
 export const DEFAULT_QUERY: Partial<KairoxQuery> = {
@@ -65,13 +75,28 @@ export const DEFAULT_QUERY: Partial<KairoxQuery> = {
 export interface KairoxDataSourceOptions extends DataSourceJsonData {
   authType?: AuthType;
   basicUser?: string;
+  /** IANA time zone used when a query has none (alerting, other backend-only queries). */
+  defaultTimeZone?: string;
+  /** Grafana's standard TLS keys, handled by the SDK HTTP client options. */
+  tlsAuth?: boolean;
+  tlsAuthWithCACert?: boolean;
   tlsSkipVerify?: boolean;
+  serverName?: string;
+  enableSecureSocksProxy?: boolean;
   timeoutSeconds?: number;
 }
 
 export interface KairoxSecureJsonData {
   apiKey?: string;
   basicAuthPassword?: string;
+  tlsCACert?: string;
+  tlsClientCert?: string;
+  tlsClientKey?: string;
+}
+
+/** Response of the backend `tags` resource: tag name -> values for one metric. */
+export interface KairoxScopedTagsResponse {
+  tags: Record<string, string[]>;
 }
 
 /** Response of the backend metadata resources (metrics, tagnames, tagvalues). */
