@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, QueryEditorProps, SelectableValue } from '@grafana/data';
 import {
@@ -11,8 +11,10 @@ import {
   InlineFieldRow,
   Input,
   MultiSelect,
+  RadioButtonGroup,
   Select,
   Stack,
+  Switch,
   useStyles2,
 } from '@grafana/ui';
 
@@ -23,12 +25,16 @@ import {
   FILTER_OPS,
   SAMPLING_UNITS,
   getAggregatorDef,
+  hasSamplingWindow,
+  isValidLimit,
   joinTagValues,
   newAggregator,
   parseTagValues,
   validateQuery,
 } from '../query';
 import {
+  AUTO_SAMPLE_AGGREGATORS,
+  AutoSampleAggregator,
   FilterOp,
   KairoxAggregator,
   KairoxDataSourceOptions,
@@ -63,6 +69,14 @@ const INTERPOLATION_OPTIONS: Array<SelectableValue<NonNullable<KairoxAggregator[
   { label: 'Step (hold previous value)', value: 'step' },
 ];
 
+const AUTO_SAMPLE_OPTIONS: Array<SelectableValue<AutoSampleAggregator>> = AUTO_SAMPLE_AGGREGATORS.map((name) => ({
+  label: name,
+  value: name,
+}));
+
+/** Wait this long after the metric changes before loading its tags. */
+const SCOPED_TAGS_DEBOUNCE_MS = 300;
+
 const getStyles = (theme: GrafanaTheme2) => ({
   container: css({
     maxWidth: '1040px',
@@ -93,7 +107,7 @@ function parseNumberInput(raw: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
-export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) {
+export function QueryEditor({ datasource, query, onChange, onRunQuery, range }: Props) {
   const styles = useStyles2(getStyles);
   const idPrefix = useId();
   const fieldId = (name: string) => `kairox-${idPrefix}-${name}`;
@@ -101,6 +115,14 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
   const [loadError, setLoadError] = useState<string | undefined>();
   const [tagNames, setTagNames] = useState<string[]>([]);
   const [tagValues, setTagValues] = useState<string[]>([]);
+  // Tags seen on a metric; ignored unless it is for the metric now selected.
+  const [scoped, setScoped] = useState<{ metric: string; tags: Record<string, string[]> } | undefined>();
+
+  // Read the time range when the metric changes without refetching on every range change.
+  const rangeRef = useRef(range);
+  useEffect(() => {
+    rangeRef.current = range;
+  }, [range]);
 
   const reportLoadError = useCallback((error: unknown) => {
     setLoadError((current) => current ?? extractErrorMessage(error));
@@ -130,6 +152,40 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
     };
   }, [datasource, reportLoadError]);
 
+  const metricName = query.metric?.trim() ?? '';
+
+  const scopedTags = scoped && scoped.metric === metricName ? scoped.tags : undefined;
+
+  useEffect(() => {
+    // Template variables are not resolved here, so the metric is unknown.
+    if (!metricName || metricName.includes('$') || metricName.includes('[[')) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const current = rangeRef.current;
+      const window = current ? { from: current.from.valueOf(), to: current.to.valueOf() } : undefined;
+      datasource
+        .listMetricTags(metricName, window)
+        .then((tags) => {
+          if (!cancelled) {
+            setScoped({ metric: metricName, tags });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setScoped(undefined);
+          }
+        });
+    }, SCOPED_TAGS_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [datasource, metricName]);
+
   const loadMetricOptions = useCallback(
     async (input: string): Promise<Array<SelectableValue<string>>> => {
       try {
@@ -147,14 +203,15 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
   );
 
   const tagNameOptions = useMemo<Array<SelectableValue<string>>>(
-    () => tagNames.map((name) => ({ label: name, value: name })),
-    [tagNames]
+    () => (scopedTags ? Object.keys(scopedTags) : tagNames).map((name) => ({ label: name, value: name })),
+    [scopedTags, tagNames]
   );
 
-  const tagValueOptions = useMemo<Array<SelectableValue<string>>>(
-    () => tagValues.map((value) => ({ label: value, value })),
-    [tagValues]
-  );
+  // With a metric selected, only the values of the chosen tag key are suggested.
+  const tagValueOptionsFor = (key: string | undefined): Array<SelectableValue<string>> => {
+    const values = scopedTags ? scopedTags[key?.trim() ?? ''] ?? [] : tagValues;
+    return values.map((value) => ({ label: value, value }));
+  };
 
   const validationErrors = useMemo(() => validateQuery(query), [query]);
   const tags = query.tags ?? [];
@@ -245,7 +302,41 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
             key={param}
             label="Align start"
             value={Boolean(aggregator.alignStartTime)}
-            onChange={(event) => updateAggregator(index, { alignStartTime: event.currentTarget.checked })}
+            onChange={(event) =>
+              updateAggregator(
+                index,
+                event.currentTarget.checked
+                  ? { alignStartTime: true, alignEndTime: false }
+                  : { alignStartTime: false }
+              )
+            }
+          />
+        );
+
+      case 'alignSampling':
+        return (
+          <Checkbox
+            key={param}
+            label="Align sampling"
+            value={Boolean(aggregator.alignSampling)}
+            onChange={(event) => updateAggregator(index, { alignSampling: event.currentTarget.checked })}
+          />
+        );
+
+      case 'alignEndTime':
+        return (
+          <Checkbox
+            key={param}
+            label="Align end"
+            value={Boolean(aggregator.alignEndTime)}
+            onChange={(event) =>
+              updateAggregator(
+                index,
+                event.currentTarget.checked
+                  ? { alignEndTime: true, alignStartTime: false }
+                  : { alignEndTime: false }
+              )
+            }
           />
         );
 
@@ -573,7 +664,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
                 <MultiSelect<string>
                   aria-label={`Tag values ${index + 1}`}
                   inputId={fieldId(`tag-${index}-values`)}
-                  options={tagValueOptions}
+                  options={tagValueOptionsFor(tag.key)}
                   value={parseTagValues(tag.values ?? '').map((value) => ({ label: value, value }))}
                   allowCustomValue
                   isClearable
@@ -675,7 +766,7 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
             label="Limit"
             labelWidth={8}
             htmlFor={fieldId('limit')}
-            tooltip="Return at most this many points per series. Leave empty for no limit."
+            tooltip="Return at most this many points per series (a whole number, 0 or more). Leave empty for no limit."
           >
             <Input
               id={fieldId('limit')}
@@ -684,15 +775,68 @@ export function QueryEditor({ datasource, query, onChange, onRunQuery }: Props) 
               step={1}
               width={8}
               placeholder="none"
+              invalid={!isValidLimit(query.limit)}
               value={query.limit ?? ''}
               onChange={(event) => updateQuery({ limit: parseNumberInput(event.currentTarget.value) })}
             />
           </InlineField>
         </InlineFieldRow>
 
+        <InlineFieldRow>
+          <InlineField
+            label="Time zone"
+            labelWidth={14}
+            htmlFor={fieldId('time-zone')}
+            tooltip="IANA time zone used for day/week/month alignment, for example Asia/Kolkata. Leave empty to use the dashboard time zone."
+          >
+            <Input
+              id={fieldId('time-zone')}
+              type="text"
+              width={24}
+              placeholder="Dashboard time zone"
+              value={query.timeZone ?? ''}
+              onChange={(event) => updateQuery({ timeZone: event.currentTarget.value })}
+              onBlur={() => onRunQuery()}
+            />
+          </InlineField>
+
+          <InlineField
+            label="Auto sample"
+            labelWidth={14}
+            htmlFor={fieldId('auto-sample')}
+            tooltip="Add a sampling aggregator sized from the panel interval and max data points. Only applies when the query has no sampling aggregator. Off by default (raw points)."
+          >
+            <Switch
+              id={fieldId('auto-sample')}
+              value={Boolean(query.autoSample)}
+              onChange={(event) => updateQuery({ autoSample: event.currentTarget.checked }, true)}
+            />
+          </InlineField>
+
+          {query.autoSample && (
+            <InlineField
+              label="Auto sample function"
+              labelWidth={20}
+                            tooltip="Aggregator applied to each automatic sampling window."
+            >
+              <RadioButtonGroup<AutoSampleAggregator>
+                size="sm"
+                options={AUTO_SAMPLE_OPTIONS}
+                value={query.autoSampleAggregator ?? 'avg'}
+                onChange={(value) => updateQuery({ autoSampleAggregator: value }, true)}
+              />
+            </InlineField>
+          )}
+        </InlineFieldRow>
+        {query.autoSample && aggregators.some(hasSamplingWindow) && (
+          <div className={styles.hint}>
+            Auto sample is ignored because this query already has a sampling aggregator.
+          </div>
+        )}
+
         <div className={styles.hint}>
           Template variables such as <code>$host</code> work in the metric, tag names, tag values, group by and alias.
-          Aggregator parameters and the limit accept numbers only.
+          Aggregator parameters and the limit accept numbers only. Align start and Align end are mutually exclusive; Align sampling snaps buckets to whole units of the sampling window.
         </div>
       </div>
     </Stack>

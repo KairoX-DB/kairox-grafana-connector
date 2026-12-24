@@ -18,6 +18,7 @@ func newTestDatasource(t *testing.T, serverURL, jsonData string, secrets map[str
 	t.Helper()
 
 	instance, err := NewDatasource(context.Background(), backend.DataSourceInstanceSettings{
+		Type:                    "kairox-datasource",
 		URL:                     serverURL,
 		JSONData:                json.RawMessage(jsonData),
 		DecryptedSecureJSONData: secrets,

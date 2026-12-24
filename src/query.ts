@@ -3,6 +3,10 @@ import { KairoxAggregator, KairoxQuery, SamplingUnit } from './types';
 export type AggregatorParam =
   | 'sampling'
   | 'alignStartTime'
+  | 'alignSampling'
+  | 'alignEndTime'
+  | 'alignSampling'
+  | 'alignEndTime'
   | 'percentile'
   | 'unit'
   | 'factor'
@@ -21,14 +25,16 @@ export interface AggregatorDef {
   params: AggregatorParam[];
 }
 
+const ALIGN_PARAMS: AggregatorParam[] = ['alignStartTime', 'alignSampling', 'alignEndTime'];
+
 /**
  * Aggregators exposed in the query editor. `save_as` (writes data) and `score`
  * (needs a list of thresholds) are intentionally left out.
  */
 export const AGGREGATORS: AggregatorDef[] = [
-  { name: 'avg', label: 'Average', description: 'Mean of each time bucket.', params: ['sampling', 'alignStartTime'] },
-  { name: 'count', label: 'Count', description: 'Number of points in each time bucket.', params: ['sampling', 'alignStartTime'] },
-  { name: 'dev', label: 'Standard deviation', description: 'Sample standard deviation of each time bucket.', params: ['sampling', 'alignStartTime'] },
+  { name: 'avg', label: 'Average', description: 'Mean of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
+  { name: 'count', label: 'Count', description: 'Number of points in each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
+  { name: 'dev', label: 'Standard deviation', description: 'Sample standard deviation of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
   { name: 'diff', label: 'Difference', description: 'Difference from the previous point.', params: [] },
   { name: 'div', label: 'Divide', description: 'Divide each value by a divisor.', params: ['divisor'] },
   {
@@ -38,19 +44,19 @@ export const AGGREGATORS: AggregatorDef[] = [
     params: ['sampling', 'state', 'unit'],
   },
   { name: 'filter', label: 'Filter', description: 'Drop points that match a comparison with a threshold.', params: ['filterOp', 'threshold'] },
-  { name: 'first', label: 'First', description: 'First value of each time bucket.', params: ['sampling', 'alignStartTime'] },
+  { name: 'first', label: 'First', description: 'First value of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
   { name: 'gaps', label: 'Gaps', description: 'Add a null point at the start of every empty bucket.', params: ['sampling'] },
   { name: 'interpolate', label: 'Interpolate (KairoX)', description: 'Value at each bucket start, interpolated between the surrounding points.', params: ['sampling', 'interpolation'] },
-  { name: 'last', label: 'Last', description: 'Last value of each time bucket.', params: ['sampling', 'alignStartTime'] },
-  { name: 'least_squares', label: 'Least squares', description: 'Two points on the line that best fits each time bucket.', params: ['sampling', 'alignStartTime'] },
-  { name: 'max', label: 'Maximum', description: 'Largest value of each time bucket.', params: ['sampling', 'alignStartTime'] },
-  { name: 'min', label: 'Minimum', description: 'Smallest value of each time bucket.', params: ['sampling', 'alignStartTime'] },
-  { name: 'percentile', label: 'Percentile', description: 'Value at a percentile of each time bucket.', params: ['sampling', 'alignStartTime', 'percentile'] },
+  { name: 'last', label: 'Last', description: 'Last value of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
+  { name: 'least_squares', label: 'Least squares', description: 'Two points on the line that best fits each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
+  { name: 'max', label: 'Maximum', description: 'Largest value of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
+  { name: 'min', label: 'Minimum', description: 'Smallest value of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
+  { name: 'percentile', label: 'Percentile', description: 'Value at a percentile of each time bucket.', params: ['sampling', ...ALIGN_PARAMS, 'percentile'] },
   { name: 'rate', label: 'Rate', description: 'Change per unit of time between consecutive points.', params: ['unit'] },
   { name: 'sampler', label: 'Sampler', description: 'Each value scaled to a per-unit amount over the time since the previous point.', params: ['unit'] },
   { name: 'scale', label: 'Scale', description: 'Multiply each value by a factor.', params: ['factor'] },
   { name: 'sma', label: 'Moving average (SMA)', description: 'Simple moving average of the last N points.', params: ['size'] },
-  { name: 'sum', label: 'Sum', description: 'Sum of each time bucket.', params: ['sampling', 'alignStartTime'] },
+  { name: 'sum', label: 'Sum', description: 'Sum of each time bucket.', params: ['sampling', ...ALIGN_PARAMS] },
   { name: 'trim', label: 'Trim', description: 'Drop the first, the last, or both endpoints.', params: ['trim'] },
   { name: 'twa', label: 'Time-weighted average (KairoX)', description: 'Average of each bucket weighted by how long each value lasted.', params: ['sampling', 'interpolation'] },
   { name: 'at_time', label: 'At time (KairoX)', description: 'The value at each bucket start, holding the last point before it.', params: ['sampling'] },
@@ -183,6 +189,9 @@ export function validateQuery(query: KairoxQuery): string[] {
     ) {
       errors.push(`${label}: sampling must be a whole number of at least 1.`);
     }
+    if (aggregator.alignStartTime && aggregator.alignEndTime) {
+      errors.push(`${label}: "Align start" and "Align end" cannot both be enabled.`);
+    }
     if (
       aggregator.name === 'percentile' &&
       (aggregator.percentile === undefined || aggregator.percentile <= 0 || aggregator.percentile > 1)
@@ -213,5 +222,24 @@ export function validateQuery(query: KairoxQuery): string[] {
     }
   });
 
+  if (query.limit !== undefined && query.limit !== null && (!Number.isInteger(query.limit) || query.limit < 0)) {
+    errors.push('Limit must be a whole number of 0 or more.');
+  }
+
   return errors;
+}
+
+/** True when the limit is unset or a whole number >= 0. */
+export function isValidLimit(limit: number | undefined): boolean {
+  return limit === undefined || limit === null || (Number.isInteger(limit) && limit >= 0);
+}
+
+/** Aggregators that bucket points by a sampling window. */
+export function isRangeAggregator(aggregator: KairoxAggregator): boolean {
+  return getAggregatorDef(aggregator.name)?.params.includes('alignStartTime') ?? false;
+}
+
+/** Aggregators that carry a sampling window (range aggregators plus gaps, twa, interpolate, at_time, duration_in_state). */
+export function hasSamplingWindow(aggregator: KairoxAggregator): boolean {
+  return getAggregatorDef(aggregator.name)?.params.includes('sampling') ?? false;
 }

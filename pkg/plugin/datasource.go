@@ -12,7 +12,11 @@ import (
 	"github.com/KairoX-DB/kairox-grafana-connector/pkg/models"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
+	"github.com/grafana/grafana-plugin-sdk-go/experimental/concurrent"
 )
+
+// maxConcurrentQueries bounds how many queries of one request run at once.
+const maxConcurrentQueries = 4
 
 // Compile-time checks that Datasource implements the backend handler contracts.
 var (
@@ -34,13 +38,13 @@ type Datasource struct {
 // Invalid settings do not fail instance creation: the error is kept and shown
 // by CheckHealth and by queries and resource calls, so Grafana's "Save & test"
 // button displays the actual configuration problem.
-func NewDatasource(_ context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
+func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
 	parsed, err := models.LoadPluginSettings(settings)
 	if err != nil {
 		return &Datasource{configErr: fmt.Errorf("could not read the data source settings: %w", err)}, nil
 	}
 
-	client, err := newKairoxClient(parsed)
+	client, err := newKairoxClient(ctx, settings, parsed)
 	if err != nil {
 		return &Datasource{settings: parsed, configErr: err}, nil
 	}
@@ -53,15 +57,12 @@ func NewDatasource(_ context.Context, settings backend.DataSourceInstanceSetting
 // nothing to close.
 func (d *Datasource) Dispose() {}
 
-// QueryData runs each Grafana query against KairoX.
+// QueryData runs the queries of a request concurrently (at most
+// maxConcurrentQueries at a time); responses are keyed by refId.
 func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
-	response := backend.NewQueryDataResponse()
-
-	for _, q := range req.Queries {
-		response.Responses[q.RefID] = d.query(ctx, q)
-	}
-
-	return response, nil
+	return concurrent.QueryData(ctx, req, func(ctx context.Context, q concurrent.Query) backend.DataResponse {
+		return d.query(ctx, q.DataQuery)
+	}, maxConcurrentQueries)
 }
 
 func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend.DataResponse {
@@ -74,7 +75,11 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 		return backend.ErrDataResponse(backend.StatusBadRequest, err.Error())
 	}
 
-	kairoxQuery, err := buildKairoxQuery(qm, query.TimeRange.From, query.TimeRange.To)
+	kairoxQuery, err := buildKairoxQueryWithContext(qm, query.TimeRange.From, query.TimeRange.To, queryContext{
+		Interval:        query.Interval,
+		MaxDataPoints:   query.MaxDataPoints,
+		DefaultTimeZone: d.settings.DefaultTimeZone,
+	})
 	if err != nil {
 		return backend.ErrDataResponse(backend.StatusBadRequest, err.Error())
 	}
@@ -88,6 +93,7 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 	if err != nil {
 		return backend.ErrDataResponse(backend.StatusBadGateway, err.Error())
 	}
+	frames = addPartialNotice(frames, result.Partial)
 
 	return backend.DataResponse{Status: backend.StatusOK, Frames: frames}
 }
@@ -98,6 +104,9 @@ func decodeQueryModel(raw json.RawMessage) (queryModel, error) {
 		return qm, errors.New("query is empty: select a KairoX metric")
 	}
 	if err := json.Unmarshal(raw, &qm); err != nil {
+		if errors.Is(err, errInvalidLimit) {
+			return qm, errInvalidLimit
+		}
 		return qm, fmt.Errorf("could not read the query: %w", err)
 	}
 	return qm, nil
@@ -166,7 +175,16 @@ func statusForError(err error) backend.Status {
 			return backend.StatusTooManyRequests
 		case http.StatusGatewayTimeout:
 			return backend.StatusTimeout
+		case http.StatusConflict:
+			// The query was cancelled on the KairoX server.
+			return backend.Status(http.StatusConflict)
+		case http.StatusRequestEntityTooLarge:
+			return backend.StatusBadRequest
 		case http.StatusServiceUnavailable:
+			if apiErr.isBusy() {
+				// All query slots taken: a retryable overload.
+				return backend.StatusTooManyRequests
+			}
 			return backend.Status(http.StatusServiceUnavailable)
 		default:
 			return backend.StatusBadGateway

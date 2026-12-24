@@ -4,6 +4,13 @@ import { createTheme, ThemeContext } from '@grafana/data';
 
 import { ConfigEditor } from './ConfigEditor';
 
+jest.mock('@grafana/runtime', () => ({
+  config: { secureSocksDSProxyEnabled: false },
+}));
+
+const runtimeConfig = (jest.requireMock('@grafana/runtime') as { config: { secureSocksDSProxyEnabled: boolean } })
+  .config;
+
 type EditorProps = Parameters<typeof ConfigEditor>[0];
 
 function renderEditor(overrides: Record<string, unknown> = {}, onOptionsChange = jest.fn()) {
@@ -97,5 +104,76 @@ describe('ConfigEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(lastOptions(onOptionsChange).secureJsonFields.basicAuthPassword).toBe(false);
     expect(lastOptions(onOptionsChange).secureJsonData.basicAuthPassword).toBe('');
+  });
+
+  it('keeps the existing skip verify setting working with the new TLS options', () => {
+    renderEditor({ jsonData: { tlsSkipVerify: true } });
+
+    expect(screen.getByLabelText(/Skip TLS verify/)).toBeChecked();
+    expect(screen.queryByLabelText(/Client cert/)).not.toBeInTheDocument();
+  });
+
+  it('stores the default time zone in jsonData', () => {
+    const { onOptionsChange } = renderEditor();
+
+    fireEvent.change(screen.getByLabelText(/Default time zone/), { target: { value: 'Asia/Kolkata' } });
+    expect(lastOptions(onOptionsChange).jsonData.defaultTimeZone).toBe('Asia/Kolkata');
+    expect(screen.getByText(/alerting and other backend-only/)).toBeInTheDocument();
+  });
+
+  it('stores the CA certificate as secure data with a reset', () => {
+    const { onOptionsChange } = renderEditor({
+      jsonData: { tlsAuthWithCACert: true },
+      secureJsonFields: { tlsCACert: true },
+    });
+
+    fireEvent.change(screen.getByLabelText(/CA cert \(PEM\)/), { target: { value: 'PEM' } });
+    expect(lastOptions(onOptionsChange).secureJsonData.tlsCACert).toBe('PEM');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(lastOptions(onOptionsChange).secureJsonFields.tlsCACert).toBe(false);
+    expect(lastOptions(onOptionsChange).secureJsonData.tlsCACert).toBe('');
+  });
+
+  it('shows the client certificate fields only with TLS client auth', () => {
+    const { onOptionsChange } = renderEditor();
+    expect(screen.queryByLabelText(/Client cert/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/TLS client auth/));
+    expect(lastOptions(onOptionsChange).jsonData.tlsAuth).toBe(true);
+  });
+
+  it('stores client cert, key and server name', () => {
+    const { onOptionsChange } = renderEditor({
+      jsonData: { tlsAuth: true },
+      secureJsonFields: { tlsClientKey: true },
+    });
+
+    fireEvent.change(screen.getByLabelText(/Server name/), { target: { value: ' kairox.local ' } });
+    expect(lastOptions(onOptionsChange).jsonData.serverName).toBe('kairox.local');
+
+    fireEvent.change(screen.getByLabelText(/Client cert/), { target: { value: 'CERT' } });
+    expect(lastOptions(onOptionsChange).secureJsonData.tlsClientCert).toBe('CERT');
+
+    fireEvent.change(screen.getByLabelText(/Client key/), { target: { value: 'KEY' } });
+    expect(lastOptions(onOptionsChange).secureJsonData.tlsClientKey).toBe('KEY');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(lastOptions(onOptionsChange).secureJsonFields.tlsClientKey).toBe(false);
+  });
+
+  it('shows the secure socks proxy toggle only when Grafana enables it', () => {
+    const hidden = renderEditor();
+    expect(screen.queryByLabelText(/Secure Socks Proxy/)).not.toBeInTheDocument();
+    hidden.unmount();
+
+    runtimeConfig.secureSocksDSProxyEnabled = true;
+    try {
+      const { onOptionsChange } = renderEditor();
+      fireEvent.click(screen.getByLabelText(/Secure Socks Proxy/));
+      expect(lastOptions(onOptionsChange).jsonData.enableSecureSocksProxy).toBe(true);
+    } finally {
+      runtimeConfig.secureSocksDSProxyEnabled = false;
+    }
   });
 });

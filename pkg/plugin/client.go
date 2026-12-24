@@ -9,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/KairoX-DB/kairox-grafana-connector/pkg/models"
+	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 )
 
@@ -19,6 +21,13 @@ const (
 	apiBasePath      = "/api/v1"
 	maxResponseBytes = 64 << 20
 	userAgent        = "kairox-grafana-datasource"
+
+	// partialHeader is set by KairoX when storage was unavailable and only
+	// write-ahead-log data was returned.
+	partialHeader = "X-Kairox-Partial"
+	// slotTimeoutMessage is the beginning of the 503 message KairoX sends when
+	// no query slot freed up within its queue timeout.
+	slotTimeoutMessage = "too many queries are running"
 )
 
 // apiError is an error answered by the KairoX HTTP API.
@@ -35,6 +44,16 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("KairoX returned HTTP %d: %s", e.StatusCode, detail)
 }
 
+// isBusy reports whether a 503 means that all query slots were taken.
+func (e *apiError) isBusy() bool {
+	for _, message := range e.Messages {
+		if strings.Contains(strings.ToLower(message), slotTimeoutMessage) {
+			return true
+		}
+	}
+	return false
+}
+
 // friendlyError adds a hint to common KairoX errors without hiding its message.
 func friendlyError(err error) string {
 	var apiErr *apiError
@@ -46,6 +65,15 @@ func friendlyError(err error) string {
 			return apiErr.Error() + ". The configured credentials need read access to these metrics."
 		case http.StatusNotFound:
 			return apiErr.Error() + ". Check that the data source URL points to the root of the KairoX server."
+		case http.StatusConflict:
+			return apiErr.Error() + ". The query was cancelled on the KairoX server (for example by an administrator); run it again if you still need it."
+		case http.StatusServiceUnavailable:
+			if apiErr.isBusy() {
+				return "KairoX is busy: all query slots are in use, try again (" + apiErr.Error() + ")"
+			}
+			return apiErr.Error() + ". KairoX is temporarily unavailable (storage is down or overloaded); try again later."
+		case http.StatusRequestEntityTooLarge:
+			return apiErr.Error() + ". Narrow the time range, add tag filters or use an aggregator to return fewer points."
 		}
 	}
 	return err.Error()
@@ -57,7 +85,12 @@ type kairoxClient struct {
 	settings   *models.PluginSettings
 }
 
-func newKairoxClient(settings *models.PluginSettings) (*kairoxClient, error) {
+// newKairoxClient builds the HTTP client from Grafana's standard HTTP options
+// (TLS fields, secure socks proxy for private data source connect, custom
+// headers) and applies the plugin's own timeout. Authentication stays with the
+// plugin (see buildRequest), so the SDK's basic auth is dropped to keep the
+// two from conflicting.
+func newKairoxClient(ctx context.Context, source backend.DataSourceInstanceSettings, settings *models.PluginSettings) (*kairoxClient, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
@@ -71,15 +104,30 @@ func newKairoxClient(settings *models.PluginSettings) (*kairoxClient, error) {
 	baseURL.RawQuery = ""
 	baseURL.Fragment = ""
 
-	timeouts := httpclient.DefaultTimeoutOptions
-	timeouts.Timeout = settings.Timeout()
+	opts, err := source.HTTPClientOptions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the HTTP settings of the data source: %w", err)
+	}
 
-	httpClient, err := httpclient.New(httpclient.Options{
-		Timeouts: &timeouts,
-		TLS: &httpclient.TLSOptions{
-			InsecureSkipVerify: settings.TLSSkipVerify,
-		},
-	})
+	timeouts := httpclient.DefaultTimeoutOptions
+	if opts.Timeouts != nil {
+		timeouts = *opts.Timeouts
+	}
+	timeouts.Timeout = settings.Timeout()
+	opts.Timeouts = &timeouts
+
+	// The plugin sets Authorization itself from authType; Grafana's own basic
+	// auth fields are not part of this data source's configuration.
+	opts.BasicAuth = nil
+
+	if settings.TLSSkipVerify {
+		if opts.TLS == nil {
+			opts.TLS = &httpclient.TLSOptions{}
+		}
+		opts.TLS.InsecureSkipVerify = true
+	}
+
+	httpClient, err := httpclient.New(opts)
 	if err != nil {
 		return nil, fmt.Errorf("could not create the HTTP client: %w", err)
 	}
@@ -135,9 +183,15 @@ func (c *kairoxClient) buildRequest(
 }
 
 func (c *kairoxClient) do(req *http.Request) ([]byte, error) {
+	body, _, err := c.doWithHeader(req)
+	return body, err
+}
+
+// doWithHeader is do that also returns the response headers.
+func (c *kairoxClient) doWithHeader(req *http.Request) ([]byte, http.Header, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request to KairoX at %s failed: %w", c.baseURL.String(), err)
+		return nil, nil, fmt.Errorf("request to KairoX at %s failed: %w", c.baseURL.String(), err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -146,17 +200,17 @@ func (c *kairoxClient) do(req *http.Request) ([]byte, error) {
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("could not read the KairoX response: %w", err)
+		return nil, nil, fmt.Errorf("could not read the KairoX response: %w", err)
 	}
 	if len(body) > maxResponseBytes {
-		return nil, fmt.Errorf("KairoX response is larger than %d MiB", maxResponseBytes>>20)
+		return nil, nil, fmt.Errorf("KairoX response is larger than %d MiB", maxResponseBytes>>20)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, parseAPIError(resp.StatusCode, body)
+		return nil, nil, parseAPIError(resp.StatusCode, body)
 	}
 
-	return body, nil
+	return body, resp.Header, nil
 }
 
 func parseAPIError(status int, body []byte) *apiError {
@@ -264,9 +318,14 @@ func (c *kairoxClient) list(ctx context.Context, endpoint string, params url.Val
 	return out.Results, nil
 }
 
-// Query runs POST /api/v1/datapoints/query.
+// Query runs POST /api/v1/datapoints/query. The x-kairox-partial header, when
+// present, is returned in the Partial field of the response.
 func (c *kairoxClient) Query(ctx context.Context, query kairoxQueryRequest) (*kairoxQueryResponse, error) {
-	body, err := c.post(ctx, "/datapoints/query", query)
+	req, err := c.buildRequest(ctx, http.MethodPost, "/datapoints/query", nil, query)
+	if err != nil {
+		return nil, err
+	}
+	body, header, err := c.doWithHeader(req)
 	if err != nil {
 		return nil, err
 	}
@@ -275,5 +334,55 @@ func (c *kairoxClient) Query(ctx context.Context, query kairoxQueryRequest) (*ka
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("could not decode the KairoX query response: %w", err)
 	}
+	out.Partial = strings.TrimSpace(header.Get(partialHeader))
 	return &out, nil
+}
+
+// Tags runs POST /api/v1/datapoints/query/tags for one metric and returns its
+// tag names with the sorted, de-duplicated values seen in [from, to].
+func (c *kairoxClient) Tags(ctx context.Context, metric string, from, to int64) (map[string][]string, error) {
+	body, err := c.post(ctx, "/datapoints/query/tags", kairoxQueryRequest{
+		StartAbsolute: from,
+		EndAbsolute:   to,
+		Metrics:       []kairoxMetricQuery{{Name: metric}},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var out struct {
+		Queries []struct {
+			Results []struct {
+				Tags map[string][]string `json:"tags"`
+			} `json:"results"`
+		} `json:"queries"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("could not decode the KairoX tags response: %w", err)
+	}
+
+	sets := map[string]map[string]struct{}{}
+	for _, answer := range out.Queries {
+		for _, result := range answer.Results {
+			for name, values := range result.Tags {
+				if sets[name] == nil {
+					sets[name] = map[string]struct{}{}
+				}
+				for _, value := range values {
+					sets[name][value] = struct{}{}
+				}
+			}
+		}
+	}
+
+	tags := make(map[string][]string, len(sets))
+	for name, set := range sets {
+		values := make([]string, 0, len(set))
+		for value := range set {
+			values = append(values, value)
+		}
+		sort.Strings(values)
+		tags[name] = values
+	}
+	return tags, nil
 }

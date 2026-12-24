@@ -1,7 +1,8 @@
 import React, { ChangeEvent } from 'react';
 import { css } from '@emotion/css';
 import { DataSourcePluginOptionsEditorProps, GrafanaTheme2, SelectableValue } from '@grafana/data';
-import { InlineField, Input, SecretInput, Select, Switch, useStyles2 } from '@grafana/ui';
+import { config } from '@grafana/runtime';
+import { InlineField, Input, SecretInput, SecretTextArea, Select, Switch, useStyles2 } from '@grafana/ui';
 
 import { DEFAULT_TIMEOUT_SECONDS } from '../query';
 import { AuthType, KairoxDataSourceOptions, KairoxSecureJsonData } from '../types';
@@ -13,6 +14,8 @@ const AUTH_OPTIONS: Array<SelectableValue<AuthType>> = [
   { label: 'API key', value: 'apiKey', description: 'KairoX API key sent as a Bearer token' },
   { label: 'Basic auth', value: 'basic', description: 'Username and password (or an API key as the password)' },
 ];
+
+type SecureKey = 'tlsCACert' | 'tlsClientCert' | 'tlsClientKey';
 
 const getStyles = (theme: GrafanaTheme2) => ({
   container: css({
@@ -117,6 +120,25 @@ export function ConfigEditor({ onOptionsChange, options }: Props) {
         ...jsonData,
         tlsSkipVerify: event.currentTarget.checked,
       },
+    });
+  };
+
+  const setJsonData = (patch: Partial<KairoxDataSourceOptions>) => {
+    onOptionsChange({ ...options, jsonData: { ...jsonData, ...patch } });
+  };
+
+  const onSecureChange = (key: SecureKey) => (event: { currentTarget: { value: string } }) => {
+    onOptionsChange({
+      ...options,
+      secureJsonData: { ...secureJsonData, [key]: event.currentTarget.value },
+    });
+  };
+
+  const onSecureReset = (key: SecureKey) => () => {
+    onOptionsChange({
+      ...options,
+      secureJsonFields: { ...secureJsonFields, [key]: false },
+      secureJsonData: { ...secureJsonData, [key]: '' },
     });
   };
 
@@ -229,6 +251,122 @@ export function ConfigEditor({ onOptionsChange, options }: Props) {
           onChange={onTLSSkipVerifyChange}
         />
       </InlineField>
+
+      <InlineField
+        htmlFor="config-editor-default-time-zone"
+        label="Default time zone"
+        labelWidth={22}
+        tooltip="IANA time zone, for example Asia/Kolkata. Used for queries that have no time zone of their own, such as alerting and other backend-only queries. Empty means UTC."
+      >
+        <Input
+          id="config-editor-default-time-zone"
+          value={jsonData.defaultTimeZone ?? ''}
+          placeholder="UTC"
+          width={30}
+          onChange={(event) => setJsonData({ defaultTimeZone: event.currentTarget.value.trim() || undefined })}
+        />
+      </InlineField>
+      <div className={styles.hint}>
+        Dashboard queries use the dashboard time zone. This default is used for alerting and other backend-only
+        queries.
+      </div>
+
+      <InlineField
+        htmlFor="config-editor-tls-ca-cert-toggle"
+        label="CA certificate"
+        labelWidth={22}
+        tooltip="Verify the server certificate against a custom CA certificate (PEM)."
+      >
+        <Switch
+          id="config-editor-tls-ca-cert-toggle"
+          value={Boolean(jsonData.tlsAuthWithCACert)}
+          onChange={(event) => setJsonData({ tlsAuthWithCACert: event.currentTarget.checked })}
+        />
+      </InlineField>
+      {jsonData.tlsAuthWithCACert && (
+        <InlineField htmlFor="config-editor-tls-ca-cert" label="CA cert (PEM)" labelWidth={22} grow>
+          <SecretTextArea
+            id="config-editor-tls-ca-cert"
+            isConfigured={Boolean(secureJsonFields?.tlsCACert)}
+            value={secureJsonData?.tlsCACert ?? ''}
+            placeholder="-----BEGIN CERTIFICATE-----"
+            cols={45}
+            rows={6}
+            onChange={onSecureChange('tlsCACert')}
+            onReset={onSecureReset('tlsCACert')}
+          />
+        </InlineField>
+      )}
+
+      <InlineField
+        htmlFor="config-editor-tls-client-auth"
+        label="TLS client auth"
+        labelWidth={22}
+        tooltip="Present a client certificate to KairoX (mutual TLS)."
+      >
+        <Switch
+          id="config-editor-tls-client-auth"
+          value={Boolean(jsonData.tlsAuth)}
+          onChange={(event) => setJsonData({ tlsAuth: event.currentTarget.checked })}
+        />
+      </InlineField>
+      {jsonData.tlsAuth && (
+        <>
+          <InlineField
+            htmlFor="config-editor-tls-server-name"
+            label="Server name"
+            labelWidth={22}
+            tooltip="Server name used to verify the certificate (SNI), if it differs from the URL host."
+          >
+            <Input
+              id="config-editor-tls-server-name"
+              value={jsonData.serverName ?? ''}
+              placeholder="kairox.example.com"
+              width={40}
+              onChange={(event) => setJsonData({ serverName: event.currentTarget.value.trim() || undefined })}
+            />
+          </InlineField>
+          <InlineField htmlFor="config-editor-tls-client-cert" label="Client cert (PEM)" labelWidth={22} grow>
+            <SecretTextArea
+              id="config-editor-tls-client-cert"
+              isConfigured={Boolean(secureJsonFields?.tlsClientCert)}
+              value={secureJsonData?.tlsClientCert ?? ''}
+              placeholder="-----BEGIN CERTIFICATE-----"
+              cols={45}
+              rows={6}
+              onChange={onSecureChange('tlsClientCert')}
+              onReset={onSecureReset('tlsClientCert')}
+            />
+          </InlineField>
+          <InlineField htmlFor="config-editor-tls-client-key" label="Client key (PEM)" labelWidth={22} grow>
+            <SecretTextArea
+              id="config-editor-tls-client-key"
+              isConfigured={Boolean(secureJsonFields?.tlsClientKey)}
+              value={secureJsonData?.tlsClientKey ?? ''}
+              placeholder="-----BEGIN RSA PRIVATE KEY-----"
+              cols={45}
+              rows={6}
+              onChange={onSecureChange('tlsClientKey')}
+              onReset={onSecureReset('tlsClientKey')}
+            />
+          </InlineField>
+        </>
+      )}
+
+      {config.secureSocksDSProxyEnabled && (
+        <InlineField
+          htmlFor="config-editor-secure-socks-proxy"
+          label="Secure Socks Proxy"
+          labelWidth={22}
+          tooltip="Connect to KairoX through Grafana's private data source connect (PDC) proxy."
+        >
+          <Switch
+            id="config-editor-secure-socks-proxy"
+            value={Boolean(jsonData.enableSecureSocksProxy)}
+            onChange={(event) => setJsonData({ enableSecureSocksProxy: event.currentTarget.checked })}
+          />
+        </InlineField>
+      )}
 
       <InlineField
         htmlFor="config-editor-timeout"

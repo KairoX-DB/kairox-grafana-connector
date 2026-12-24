@@ -1,4 +1,4 @@
-import { extractErrorMessage, parseListResponse } from './utils';
+import { extractErrorMessage, parseListResponse, parseScopedTags, resolveTimeZone } from './utils';
 
 describe('parseListResponse', () => {
   it('returns string entries of a results array', () => {
@@ -36,5 +36,22 @@ describe('extractErrorMessage', () => {
     expect(extractErrorMessage({})).toBe('Unknown error');
     expect(extractErrorMessage({ data: { error: '' }, message: '' })).toBe('Unknown error');
     expect(extractErrorMessage(42)).toBe('Unknown error');
+  });
+});
+
+describe('parseScopedTags', () => {
+  it('returns the tag map and ignores bad shapes', () => {
+    expect(parseScopedTags({ tags: { host: ['a', 1, 'b'], dc: 'x' } })).toEqual({ host: ['a', 'b'], dc: [] });
+    expect(parseScopedTags(null)).toEqual({});
+    expect(parseScopedTags({ tags: ['a'] })).toEqual({});
+  });
+});
+
+describe('resolveTimeZone', () => {
+  it('maps utc, browser and IANA names', () => {
+    expect(resolveTimeZone('utc')).toBe('UTC');
+    expect(resolveTimeZone('Asia/Kolkata')).toBe('Asia/Kolkata');
+    expect(resolveTimeZone('browser')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(resolveTimeZone(undefined)).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 });

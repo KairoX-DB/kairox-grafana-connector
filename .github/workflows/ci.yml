@@ -11,90 +11,34 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Build, lint and test
     runs-on: ubuntu-latest
-    env:
-      GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Build, test and package
+        id: build
+        uses: ./.github/actions/build-plugin
         with:
-          node-version: '24'
-          cache: 'npm'
+          # Secrets are not passed to pull requests from forks, so those build unsigned.
+          grafana-access-policy-token: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Check types
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Unit tests
-        run: npm run test:ci
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Setup Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
-      - name: Vet backend
-        run: go vet ./pkg/...
-
-      - name: Test backend
-        run: go test -count=1 ./pkg/...
-
-      - name: Build backend
-        run: |
-          set -euo pipefail
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o dist/gpx_kairox_linux_amd64 ./pkg
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w' -o dist/gpx_kairox_linux_arm64 ./pkg
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o dist/gpx_kairox_darwin_amd64 ./pkg
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags '-s -w' -o dist/gpx_kairox_darwin_arm64 ./pkg
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o dist/gpx_kairox_windows_amd64.exe ./pkg
-          chmod +x dist/gpx_kairox_linux_amd64 dist/gpx_kairox_linux_arm64 dist/gpx_kairox_darwin_amd64 dist/gpx_kairox_darwin_arm64
-
-      - name: Sign plugin
-        if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
-        run: npm run sign
-
-      - name: Package plugin
-        id: package
-        run: |
-          set -euo pipefail
-          VERSION="$(node -p "require('./dist/plugin.json').info.version")"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          rm -rf artifacts
-          mkdir -p artifacts/kairox-datasource
-          cp -r dist/. artifacts/kairox-datasource/
-          (cd artifacts && zip -qr "kairox-datasource-${VERSION}.zip" kairox-datasource)
-          (cd artifacts && sha256sum "kairox-datasource-${VERSION}.zip" | cut -d' ' -f1 > "kairox-datasource-${VERSION}.zip.sha256")
-          (cd artifacts && sha1sum "kairox-datasource-${VERSION}.zip" | cut -d' ' -f1 > "kairox-datasource-${VERSION}.zip.sha1")
-
-      - name: Validate plugin archive
-        run: |
-          set -euo pipefail
-          VERSION="${{ steps.package.outputs.version }}"
-          docker run --pull=always --rm \
-            -v "$PWD/artifacts/kairox-datasource-${VERSION}.zip:/archive.zip" \
-            grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
-
+      # Every commit's build can be downloaded from the run's summary page, for testing
+      # before a release.
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: kairox-datasource-${{ steps.package.outputs.version }}
+          name: kairox-datasource-${{ steps.build.outputs.version }}-${{ github.sha }}
           path: |
-            artifacts/kairox-datasource-${{ steps.package.outputs.version }}.zip
-            artifacts/kairox-datasource-${{ steps.package.outputs.version }}.zip.sha256
-            artifacts/kairox-datasource-${{ steps.package.outputs.version }}.zip.sha1
-          retention-days: 5
+            artifacts/kairox-datasource-${{ steps.build.outputs.version }}.zip
+            artifacts/kairox-datasource-${{ steps.build.outputs.version }}.zip.sha256
+            artifacts/kairox-datasource-${{ steps.build.outputs.version }}.zip.sha1
+          retention-days: 30

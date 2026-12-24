@@ -37,6 +37,9 @@ type PluginSettings struct {
 	TimeoutSeconds int
 	APIKey         string
 	BasicPassword  string
+	// DefaultTimeZone is an optional IANA zone used for queries that have none
+	// of their own (alerting and other backend-only queries).
+	DefaultTimeZone string
 }
 
 type jsonData struct {
@@ -44,6 +47,8 @@ type jsonData struct {
 	BasicUser      string   `json:"basicUser"`
 	TLSSkipVerify  bool     `json:"tlsSkipVerify"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
+
+	DefaultTimeZone string `json:"defaultTimeZone"`
 }
 
 // LoadPluginSettings merges non-secret JSONData with the decrypted secrets.
@@ -76,6 +81,8 @@ func LoadPluginSettings(source backend.DataSourceInstanceSettings) (*PluginSetti
 		TimeoutSeconds: data.TimeoutSeconds,
 		APIKey:         strings.TrimSpace(secrets["apiKey"]),
 		BasicPassword:  secrets["basicAuthPassword"],
+
+		DefaultTimeZone: strings.TrimSpace(data.DefaultTimeZone),
 	}, nil
 }
 
@@ -117,6 +124,23 @@ func (s *PluginSettings) Validate() error {
 		return fmt.Errorf("timeout must be between 1 and %d seconds", MaxTimeoutSeconds)
 	}
 
+	if s.DefaultTimeZone != "" {
+		if err := ValidateTimeZone(s.DefaultTimeZone); err != nil {
+			return fmt.Errorf("default time zone: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// ValidateTimeZone checks that name is an IANA time zone known to the plugin.
+func ValidateTimeZone(name string) error {
+	if name == "Local" {
+		return fmt.Errorf("time zone %q is not an IANA zone name; use a name such as Europe/Berlin or UTC", name)
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return fmt.Errorf("unknown time zone %q: use an IANA name such as Europe/Berlin or UTC", name)
+	}
 	return nil
 }
 

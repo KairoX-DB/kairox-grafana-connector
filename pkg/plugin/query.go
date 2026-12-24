@@ -1,12 +1,16 @@
 package plugin
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/KairoX-DB/kairox-grafana-connector/pkg/models"
 )
 
 // queryModel is the part of a Grafana target that the backend understands.
@@ -17,7 +21,46 @@ type queryModel struct {
 	GroupBy     []string          `json:"groupBy"`
 	Alias       string            `json:"alias"`
 	Order       string            `json:"order"`
-	Limit       *int              `json:"limit"`
+	Limit       *int              `json:"-"`
+	TimeZone    string            `json:"timeZone"`
+
+	AutoSample           bool   `json:"autoSample"`
+	AutoSampleAggregator string `json:"autoSampleAggregator"`
+}
+
+// errInvalidLimit is returned for a limit that is not a whole number >= 0.
+var errInvalidLimit = errors.New("limit must be a whole number of 0 or more")
+
+// UnmarshalJSON decodes the query and turns a bad `limit` (10.5, -1, "x")
+// into a friendly message instead of a raw Go unmarshal error.
+func (q *queryModel) UnmarshalJSON(raw []byte) error {
+	type plain queryModel
+	aux := struct {
+		*plain
+		Limit json.RawMessage `json:"limit"`
+	}{plain: (*plain)(q)}
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+
+	q.Limit = nil
+	limit := bytes.TrimSpace(aux.Limit)
+	if len(limit) == 0 || string(limit) == "null" {
+		return nil
+	}
+
+	var number json.Number
+	if err := json.Unmarshal(limit, &number); err != nil || limit[0] == '"' {
+		return errInvalidLimit
+	}
+	// Accept 100 and 1e2, reject 10.5 and negatives.
+	value, err := strconv.ParseFloat(number.String(), 64)
+	if err != nil || value < 0 || value != math.Trunc(value) || value > math.MaxInt32 {
+		return errInvalidLimit
+	}
+	whole := int(value)
+	q.Limit = &whole
+	return nil
 }
 
 type tagFilterModel struct {
@@ -30,6 +73,8 @@ type aggregatorModel struct {
 	SamplingValue  *float64 `json:"samplingValue"`
 	SamplingUnit   string   `json:"samplingUnit"`
 	AlignStartTime bool     `json:"alignStartTime"`
+	AlignSampling  bool     `json:"alignSampling"`
+	AlignEndTime   bool     `json:"alignEndTime"`
 	Percentile     *float64 `json:"percentile"`
 	Unit           string   `json:"unit"`
 	Factor         *float64 `json:"factor"`
@@ -46,6 +91,7 @@ type aggregatorModel struct {
 type kairoxQueryRequest struct {
 	StartAbsolute int64               `json:"start_absolute"`
 	EndAbsolute   int64               `json:"end_absolute"`
+	TimeZone      string              `json:"time_zone,omitempty"`
 	Metrics       []kairoxMetricQuery `json:"metrics"`
 }
 
@@ -74,8 +120,22 @@ var validTimeUnits = map[string]struct{}{
 	"years":        {},
 }
 
+// queryContext is what the Grafana request and data source settings add to a
+// target: the panel's resolution and the data source's default time zone.
+type queryContext struct {
+	Interval        time.Duration
+	MaxDataPoints   int64
+	DefaultTimeZone string
+}
+
 // buildKairoxQuery converts a Grafana target into a KairoX query.
 func buildKairoxQuery(q queryModel, from, to time.Time) (kairoxQueryRequest, error) {
+	return buildKairoxQueryWithContext(q, from, to, queryContext{})
+}
+
+// buildKairoxQueryWithContext is buildKairoxQuery with the request context
+// needed for the time zone and auto-sampling.
+func buildKairoxQueryWithContext(q queryModel, from, to time.Time, qc queryContext) (kairoxQueryRequest, error) {
 	metric := strings.TrimSpace(q.Metric)
 	if metric == "" {
 		return kairoxQueryRequest{}, errors.New("metric is required: select a KairoX metric name")
@@ -107,6 +167,19 @@ func buildKairoxQuery(q queryModel, from, to time.Time) (kairoxQueryRequest, err
 		metricQuery.Aggregators = append(metricQuery.Aggregators, built)
 	}
 
+	if q.AutoSample && !hasSamplingAggregator(metricQuery.Aggregators) {
+		auto, err := buildAutoSampleAggregator(q.AutoSampleAggregator, from, to, qc)
+		if err != nil {
+			return kairoxQueryRequest{}, err
+		}
+		metricQuery.Aggregators = append([]map[string]any{auto}, metricQuery.Aggregators...)
+	}
+
+	timeZone, err := resolveTimeZone(q.TimeZone, qc.DefaultTimeZone)
+	if err != nil {
+		return kairoxQueryRequest{}, err
+	}
+
 	switch order := strings.ToLower(strings.TrimSpace(q.Order)); order {
 	case "":
 	case "asc", "desc":
@@ -117,7 +190,7 @@ func buildKairoxQuery(q queryModel, from, to time.Time) (kairoxQueryRequest, err
 
 	if q.Limit != nil {
 		if *q.Limit < 0 {
-			return kairoxQueryRequest{}, errors.New("limit must be a positive whole number")
+			return kairoxQueryRequest{}, errInvalidLimit
 		}
 		if *q.Limit > 0 {
 			metricQuery.Limit = *q.Limit
@@ -127,8 +200,93 @@ func buildKairoxQuery(q queryModel, from, to time.Time) (kairoxQueryRequest, err
 	return kairoxQueryRequest{
 		StartAbsolute: start,
 		EndAbsolute:   end,
+		TimeZone:      timeZone,
 		Metrics:       []kairoxMetricQuery{metricQuery},
 	}, nil
+}
+
+// resolveTimeZone picks the query's zone, then the data source default, and
+// validates it. Empty means "let KairoX use UTC".
+func resolveTimeZone(queryZone, defaultZone string) (string, error) {
+	zone := strings.TrimSpace(queryZone)
+	if zone == "" {
+		zone = strings.TrimSpace(defaultZone)
+	}
+	if zone == "" {
+		return "", nil
+	}
+	if err := models.ValidateTimeZone(zone); err != nil {
+		return "", err
+	}
+	return zone, nil
+}
+
+var autoSampleAggregators = map[string]struct{}{
+	"avg": {}, "min": {}, "max": {}, "sum": {}, "count": {}, "first": {}, "last": {},
+}
+
+// hasSamplingAggregator reports whether the query already downsamples: any
+// aggregator carrying a `sampling` window (range aggregators, gaps, twa,
+// interpolate, at_time, duration_in_state). Auto-sampling then stays out of
+// the way instead of stacking a second window.
+func hasSamplingAggregator(aggregators []map[string]any) bool {
+	for _, aggregator := range aggregators {
+		if _, ok := aggregator["sampling"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// buildAutoSampleAggregator makes the range aggregator that downsamples a raw
+// query to roughly one point per pixel: the window is the larger of Grafana's
+// interval and range/maxDataPoints, in the largest exact KairoX unit.
+func buildAutoSampleAggregator(name string, from, to time.Time, qc queryContext) (map[string]any, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		name = "avg"
+	}
+	if _, ok := autoSampleAggregators[name]; !ok {
+		return nil, fmt.Errorf("auto-sample aggregator must be one of avg, min, max, sum, count, first or last, got %q", name)
+	}
+
+	windowMs := qc.Interval.Milliseconds()
+	if qc.MaxDataPoints > 0 {
+		rangeMs := to.UnixMilli() - from.UnixMilli()
+		if byPoints := (rangeMs + qc.MaxDataPoints - 1) / qc.MaxDataPoints; byPoints > windowMs {
+			windowMs = byPoints
+		}
+	}
+	if windowMs < 1 {
+		windowMs = 1
+	}
+
+	value, unit := largestExactUnit(windowMs)
+	return map[string]any{
+		"name":           name,
+		"sampling":       map[string]any{"value": value, "unit": unit},
+		"align_sampling": true,
+	}, nil
+}
+
+// largestExactUnit expresses ms in the largest of milliseconds, seconds,
+// minutes, hours and days that divides it exactly.
+func largestExactUnit(ms int64) (int64, string) {
+	units := []struct {
+		name string
+		ms   int64
+	}{
+		{"days", 86_400_000},
+		{"hours", 3_600_000},
+		{"minutes", 60_000},
+		{"seconds", 1000},
+	}
+	for _, unit := range units {
+		if ms%unit.ms == 0 {
+			return ms / unit.ms, unit.name
+		}
+	}
+	return ms, "milliseconds"
 }
 
 func buildTags(filters []tagFilterModel) (map[string][]string, error) {
@@ -198,15 +356,24 @@ func buildAggregator(a aggregatorModel) (map[string]any, error) {
 
 	out := map[string]any{"name": name}
 
-	// Range aggregators accept sampling and align_start_time.
+	// Range aggregators accept sampling and the align_* flags.
 	withRangeSampling := func() error {
+		if a.AlignStartTime && a.AlignEndTime {
+			return errors.New("align to start time and align to end time cannot be used together")
+		}
 		sampling, err := buildSampling(a.SamplingValue, a.SamplingUnit, "minutes")
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		out["sampling"] = sampling
+		if a.AlignSampling {
+			out["align_sampling"] = true
+		}
 		if a.AlignStartTime {
 			out["align_start_time"] = true
+		}
+		if a.AlignEndTime {
+			out["align_end_time"] = true
 		}
 		return nil
 	}

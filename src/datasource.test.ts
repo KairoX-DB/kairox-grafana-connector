@@ -1,4 +1,4 @@
-import { CoreApp, DataSourceInstanceSettings } from '@grafana/data';
+import { CoreApp, DataQueryRequest, DataSourceInstanceSettings } from '@grafana/data';
 
 import { DataSource } from './datasource';
 import { DEFAULT_QUERY, KairoxDataSourceOptions, KairoxQuery } from './types';
@@ -6,6 +6,7 @@ import { DEFAULT_QUERY, KairoxDataSourceOptions, KairoxQuery } from './types';
 jest.mock('@grafana/runtime', () => {
   const replace = jest.fn((value: string) => value);
   const getResource = jest.fn();
+  const superQuery = jest.fn();
 
   class DataSourceWithBackend {
     instanceSettings: unknown;
@@ -17,17 +18,21 @@ jest.mock('@grafana/runtime', () => {
     getResource(...args: unknown[]) {
       return getResource(...args);
     }
+
+    query(request: unknown) {
+      return superQuery(request);
+    }
   }
 
   return {
     DataSourceWithBackend,
     getTemplateSrv: () => ({ replace }),
-    __mock: { replace, getResource },
+    __mock: { replace, getResource, superQuery },
   };
 });
 
 const runtimeMock = jest.requireMock('@grafana/runtime') as {
-  __mock: { replace: jest.Mock; getResource: jest.Mock };
+  __mock: { replace: jest.Mock; getResource: jest.Mock; superQuery: jest.Mock };
 };
 
 function createDatasource(): DataSource {
@@ -42,6 +47,9 @@ describe('DataSource', () => {
   beforeEach(() => {
     runtimeMock.__mock.replace.mockClear();
     runtimeMock.__mock.getResource.mockReset();
+    runtimeMock.__mock.superQuery.mockReset();
+    runtimeMock.__mock.replace.mockReset();
+    runtimeMock.__mock.replace.mockImplementation((value: string) => value);
   });
 
   it('returns the default query and filters only blank metrics', () => {
@@ -90,8 +98,8 @@ describe('DataSource', () => {
     expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$metric', {});
     expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$alias {{host}}', {});
     expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$tagKey', {});
-    expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$host, $env', {});
-    expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$host', {});
+    expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$host, $env', {}, 'csv');
+    expect(runtimeMock.__mock.replace).toHaveBeenCalledWith('$host', {}, 'csv');
   });
 
   it('leaves absent optional fields undefined during interpolation', () => {
@@ -134,5 +142,100 @@ describe('DataSource', () => {
 
     runtimeMock.__mock.getResource.mockRejectedValueOnce(new Error('Forbidden'));
     await expect(datasource.listTagNames()).rejects.toThrow('Forbidden');
+  });
+
+  describe('multi-value template variables', () => {
+    // Mimics Grafana: glob by default ({a,b}), csv when asked.
+    const variables: Record<string, string[]> = {
+      host: ['web-1', 'web-2'],
+      tag: ['dc', 'rack'],
+      one: ['solo'],
+      all: ['a', 'b', 'c'],
+    };
+    const format = (values: string[], fmt?: string) =>
+      values.length === 1 ? values[0] : fmt === 'csv' ? values.join(',') : `{${values.join(',')}}`;
+
+    beforeEach(() => {
+      runtimeMock.__mock.replace.mockImplementation((value: string, _vars: unknown, fmt?: string) =>
+        value.replace(/\$(\w+)/g, (_m, name: string) => format(variables[name] ?? [name], fmt))
+      );
+    });
+
+    it('formats tag values and group by entries as csv', () => {
+      const result = createDatasource().applyTemplateVariables(
+        {
+          refId: 'A',
+          metric: 'cpu',
+          tags: [{ key: 'host', values: '$host' }],
+          groupBy: ['$tag'],
+        },
+        {}
+      );
+
+      expect(result.tags).toEqual([{ key: 'host', values: 'web-1,web-2' }]);
+      expect(result.groupBy).toEqual(['dc', 'rack']);
+    });
+
+    it('trims, drops empties and dedupes group by entries', () => {
+      const result = createDatasource().applyTemplateVariables(
+        { refId: 'A', metric: 'cpu', groupBy: ['$tag', ' dc ', '', '$one', 'solo'] },
+        {}
+      );
+
+      expect(result.groupBy).toEqual(['dc', 'rack', 'solo']);
+    });
+
+    it('keeps single values and uses glob formatting for the metric', () => {
+      const result = createDatasource().applyTemplateVariables(
+        { refId: 'A', metric: 'cpu.$one', tags: [{ key: 'host', values: '$one' }] },
+        {}
+      );
+
+      expect(result.metric).toBe('cpu.solo');
+      expect(result.tags).toEqual([{ key: 'host', values: 'solo' }]);
+    });
+  });
+
+  describe('query() time zone', () => {
+    function run(timezone: string, targets: KairoxQuery[]) {
+      createDatasource().query({ timezone, targets } as unknown as DataQueryRequest<KairoxQuery>);
+      return runtimeMock.__mock.superQuery.mock.calls[0][0].targets as KairoxQuery[];
+    }
+
+    it('fills the dashboard time zone unless the user set one', () => {
+      const targets = run('Asia/Kolkata', [
+        { refId: 'A', metric: 'a' },
+        { refId: 'B', metric: 'b', timeZone: 'Europe/Paris' },
+        { refId: 'C', metric: 'c', timeZone: '  ' },
+      ]);
+
+      expect(targets.map((t) => t.timeZone)).toEqual(['Asia/Kolkata', 'Europe/Paris', 'Asia/Kolkata']);
+    });
+
+    it('maps utc and browser time zones', () => {
+      expect(run('utc', [{ refId: 'A', metric: 'a' }])[0].timeZone).toBe('UTC');
+      runtimeMock.__mock.superQuery.mockReset();
+      const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      expect(run('browser', [{ refId: 'A', metric: 'a' }])[0].timeZone).toBe(browser);
+      runtimeMock.__mock.superQuery.mockReset();
+      expect(run('', [{ refId: 'A', metric: 'a' }])[0].timeZone).toBe(browser);
+    });
+  });
+
+  it('loads scoped tags for a metric with an optional time range', async () => {
+    const datasource = createDatasource();
+    runtimeMock.__mock.getResource.mockResolvedValue({ tags: { host: ['a', 'b'], dc: ['x'] } });
+
+    await expect(datasource.listMetricTags('cpu', { from: 1, to: 2 })).resolves.toEqual({
+      host: ['a', 'b'],
+      dc: ['x'],
+    });
+    expect(runtimeMock.__mock.getResource).toHaveBeenLastCalledWith('/tags', { metric: 'cpu', from: 1, to: 2 });
+
+    await datasource.listMetricTags('cpu');
+    expect(runtimeMock.__mock.getResource).toHaveBeenLastCalledWith('/tags', { metric: 'cpu' });
+
+    runtimeMock.__mock.getResource.mockResolvedValue({ nope: 1 });
+    await expect(datasource.listMetricTags('cpu')).resolves.toEqual({});
   });
 });
